@@ -71,6 +71,7 @@ export function useAutoTrack(input: {
     })
     setNotice(decision.message)
     if (decision.action !== 'goto' || !enabledRef.current) return
+    // Interval stays on wall time so a 10x rehearsal cannot exceed one W command per interval.
     lastCommandRef.current = Date.now()
     sendRef.current(decision.azimuthDeg, decision.elevationDeg)
   }, [enabled, input.look, input.rotator, deadbandDeg, intervalMs])

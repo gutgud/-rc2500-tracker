@@ -13,6 +13,8 @@ export function RightSidebar({
   epoch,
   error,
   now,
+  wallNow,
+  onStartRehearsal,
   rotator,
   linked,
   autoTrack,
@@ -35,6 +37,8 @@ export function RightSidebar({
   epoch: Date | null
   error: string | null
   now: Date
+  wallNow: Date
+  onStartRehearsal: (startMs: number, endMs: number) => void
   rotator: { azimuthDeg: number; elevationDeg: number } | null
   linked: boolean
   autoTrack: boolean
@@ -169,6 +173,8 @@ export function RightSidebar({
           ) : null}
         </section>
 
+        <CustomRehearsal wallNow={wallNow} onStart={onStartRehearsal} />
+
         <section className="rounded-md border border-cyan-950 p-3">
           <h3 className="mb-2 text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">手動控制</h3>
           <div className="mx-auto grid w-40 grid-cols-3 gap-2">
@@ -230,6 +236,75 @@ export function RightSidebar({
       </div>
     </Panel>
   )
+}
+
+function CustomRehearsal({ wallNow, onStart }: { wallNow: Date; onStart: (startMs: number, endMs: number) => void }) {
+  const [startText, setStartText] = useState(() => localInputValue(wallNow))
+  const [endText, setEndText] = useState(() => localInputValue(new Date(wallNow.getTime() + 30 * 60 * 1000)))
+  const [formError, setFormError] = useState<string | null>(null)
+
+  return (
+    <details className="rounded-md border border-amber-900/70 bg-amber-950/20 p-3">
+      <summary className="cursor-pointer text-[11px] tracking-[0.14em] text-amber-200/90 uppercase">自訂模擬時間</summary>
+      <form
+        className="mt-3 space-y-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const startMs = localInputMs(startText)
+          const endMs = localInputMs(endText)
+          if (startMs == null || endMs == null) {
+            setFormError('請選擇起始與結束時間')
+            return
+          }
+          if (endMs <= startMs) {
+            setFormError('結束時間必須晚於起始時間')
+            return
+          }
+          setFormError(null)
+          onStart(startMs, endMs)
+        }}
+      >
+        <label className="block text-[11px] text-radar-dim">
+          起始
+          <input
+            className={`${fieldClass} mt-1`}
+            type="datetime-local"
+            aria-label="模擬起始時間"
+            data-testid="rehearsal-start"
+            value={startText}
+            onChange={(event) => setStartText(event.target.value)}
+          />
+        </label>
+        <label className="block text-[11px] text-radar-dim">
+          結束
+          <input
+            className={`${fieldClass} mt-1`}
+            type="datetime-local"
+            aria-label="模擬結束時間"
+            data-testid="rehearsal-end"
+            value={endText}
+            onChange={(event) => setEndText(event.target.value)}
+          />
+        </label>
+        {formError ? <p className="text-xs text-radar-amber">{formError}</p> : null}
+        <button type="submit" className={buttonClass} data-testid="rehearsal-custom">
+          以這段時間預演
+        </button>
+        <p className="text-[10px] leading-4 text-radar-dim">預演會先暫停。播放後，已開啟的自動追蹤會依模擬時間驅動雲台。</p>
+      </form>
+    </details>
+  )
+}
+
+function localInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function localInputMs(value: string): number | null {
+  if (!value) return null
+  const ms = new Date(value).getTime()
+  return Number.isFinite(ms) ? ms : null
 }
 
 function formatSigned(deg: number): string {

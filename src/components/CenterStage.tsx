@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { formatAzimuth, formatElevation, formatKm, formatLat, formatLon } from '../lib/format.ts'
 import type { LookSample, ObserverSite, Satellite } from '../types/tracking.ts'
 import { GroundTrackMap } from './GroundTrackMap.tsx'
@@ -16,6 +16,7 @@ export function CenterStage({
   selectedPassIndex,
   fitKey,
   rotator,
+  banner,
 }: {
   satellite: Satellite | null
   observer: ObserverSite | null
@@ -26,6 +27,7 @@ export function CenterStage({
   selectedPassIndex: number
   fitKey: string
   rotator: { azimuthDeg: number; elevationDeg: number } | null
+  banner?: ReactNode
 }) {
   const [view, setView] = useState<StageView>('polar')
   const empty = emptyMessage(satellite, observer != null, error)
@@ -33,6 +35,7 @@ export function CenterStage({
 
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col bg-[#08101b]/80">
+      {banner ? <div className="hidden md:contents">{banner}</div> : null}
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-cyan-950 px-3 py-2">
         <h2 className="text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">主視覺</h2>
         {selectedPassIndex >= 0 ? (

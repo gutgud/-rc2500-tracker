@@ -1,10 +1,13 @@
 import { RefreshCw, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { CATALOGS } from '../lib/celestrak.ts'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { useCatalog } from '../hooks/useCatalog.ts'
 import type { usePasses } from '../hooks/usePasses.ts'
+import { MORE_CATALOGS, PRIMARY_CATALOGS, type CatalogGroup } from '../lib/celestrak.ts'
 import { PassList } from './PassList.tsx'
 import { buttonClass, fieldClass } from './ui.ts'
+
+const LIST_PAGE = 80
+const SEARCH_DEBOUNCE_MS = 150
 
 const sourceLabel = {
   celestrak: '線上',
@@ -30,6 +33,46 @@ function clampSplit(value: number): number {
   return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value))
 }
 
+function useDebouncedValue(value: string, delayMs: number): string {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs)
+    return () => window.clearTimeout(timer)
+  }, [value, delayMs])
+  return debounced
+}
+
+const countFormat = new Intl.NumberFormat('en-US')
+
+function CatalogButton({
+  group,
+  catalog,
+  compact = false,
+}: {
+  group: CatalogGroup
+  catalog: ReturnType<typeof useCatalog>
+  compact?: boolean
+}) {
+  const loading = catalog.loadingGroup === group.id
+  return (
+    <button
+      type="button"
+      className={
+        compact
+          ? `${buttonClass} min-w-0 gap-0.5 px-1 py-1 text-[10px] leading-tight`
+          : buttonClass
+      }
+      data-testid={`catalog-${group.id}`}
+      title={group.id === 'last-30-days' ? '近 30 日新發射' : group.label}
+      disabled={catalog.loadingGroup !== null}
+      onClick={() => void catalog.loadGroup(group.id)}
+    >
+      {loading ? <RefreshCw size={compact ? 10 : 12} className="shrink-0 animate-spin" /> : null}
+      <span className="truncate">{group.label}</span>
+    </button>
+  )
+}
+
 export function LeftSidebar({
   catalog,
   passes,
@@ -37,6 +80,7 @@ export function LeftSidebar({
   now,
   selectedPassIndex,
   onSelectPass,
+  onRehearsePass,
 }: {
   catalog: ReturnType<typeof useCatalog>
   passes: ReturnType<typeof usePasses>
@@ -44,15 +88,31 @@ export function LeftSidebar({
   now: Date
   selectedPassIndex: number
   onSelectPass: (index: number) => void
+  onRehearsePass: (index: number) => void
 }) {
   const [minElevation, setMinElevation] = useState(0)
   const [split, setSplit] = useState(readSplit)
-  const asideRef = useRef<HTMLElement>(null)
-  const query = catalog.query.trim().toLowerCase()
-  const visible = catalog.satellites.filter((sat) => {
-    if (!query) return true
-    return sat.name.toLowerCase().includes(query) || sat.noradId.toLowerCase().includes(query)
+  const [query, setQuery] = useState('')
+  const [listWindow, setListWindow] = useState({
+    query: '',
+    satellites: catalog.satellites,
+    limit: LIST_PAGE,
   })
+  const asideRef = useRef<HTMLElement>(null)
+  const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS)
+  const windowMatches = listWindow.query === debouncedQuery && listWindow.satellites === catalog.satellites
+  if (!windowMatches) {
+    setListWindow({ query: debouncedQuery, satellites: catalog.satellites, limit: LIST_PAGE })
+  }
+  const renderLimit = windowMatches ? listWindow.limit : LIST_PAGE
+  const visible = useMemo(() => {
+    const needle = debouncedQuery.trim().toLowerCase()
+    if (!needle) return catalog.satellites
+    return catalog.satellites.filter(
+      (sat) => sat.name.toLowerCase().includes(needle) || sat.noradId.toLowerCase().includes(needle),
+    )
+  }, [catalog.satellites, debouncedQuery])
+  const shown = visible.slice(0, renderLimit)
   const hasOnline = catalog.satellites.some((sat) => sat.source === 'celestrak')
 
   useEffect(() => {
@@ -99,41 +159,55 @@ export function LeftSidebar({
             清除
           </button>
         </header>
-        <div className="grid shrink-0 grid-cols-3 gap-2 px-3">
-          {CATALOGS.map((group) => (
-            <button
-              key={group.id}
-              type="button"
-              className={buttonClass}
-              disabled={catalog.loadingGroup !== null}
-              onClick={() => void catalog.loadGroup(group.id)}
-            >
-              {catalog.loadingGroup === group.id ? <RefreshCw size={12} className="animate-spin" /> : null}
-              {group.label}
-            </button>
-          ))}
+        <div className="shrink-0 space-y-1.5 px-3">
+          <div className="grid grid-cols-3 gap-2">
+            {PRIMARY_CATALOGS.map((group) => (
+              <CatalogButton key={group.id} group={group} catalog={catalog} />
+            ))}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MORE_CATALOGS.map((group) => (
+              <CatalogButton key={group.id} group={group} catalog={catalog} compact />
+            ))}
+          </div>
         </div>
         <div className="shrink-0 px-3 pt-2">
           <input
             className={fieldClass}
             aria-label="搜尋名稱或 NORAD"
-            value={catalog.query}
+            value={query}
             placeholder="搜尋名稱或 NORAD"
-            onChange={(event) => catalog.setQuery(event.target.value)}
+            onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <p
-          className={`mx-3 mt-2 h-4 shrink-0 truncate text-[11px] leading-4 ${catalog.messageTone === 'error' ? 'text-radar-amber' : 'text-radar-dim'}`}
-          role="status"
-        >
-          {catalog.message ?? ''}
-        </p>
+        <div className="mx-3 mt-2 flex h-4 shrink-0 items-center gap-1">
+          <p
+            className={`min-w-0 flex-1 truncate text-[11px] leading-4 ${catalog.messageTone === 'error' ? 'text-radar-amber' : 'text-radar-dim'}`}
+            role="status"
+            data-testid="catalog-status"
+          >
+            {catalog.message ?? ''}
+          </p>
+          <button
+            type="button"
+            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-cyan-200 hover:text-cyan-50 disabled:cursor-not-allowed disabled:text-slate-600"
+            aria-label="強制更新"
+            title="略過快取，向 CelesTrak 重新下載"
+            data-testid="catalog-force-refresh"
+            disabled={catalog.loadingGroup !== null || catalog.loadedGroupId === null}
+            onClick={() => void catalog.forceRefresh()}
+          >
+            <RefreshCw size={12} className={catalog.loadingGroup ? 'animate-spin' : ''} />
+          </button>
+        </div>
         <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-2" data-testid="satellite-list">
-          {visible.length === 0 ? (
-            <p className="px-1 py-4 text-xs leading-5 text-radar-dim">尚未載入衛星。請選擇 ISS、業餘或氣象。</p>
+          {catalog.satellites.length === 0 ? (
+            <p className="px-1 py-4 text-xs leading-5 text-radar-dim">尚未載入衛星。請選擇上方分類。</p>
+          ) : shown.length === 0 ? (
+            <p className="px-1 py-4 text-xs leading-5 text-radar-dim">沒有符合的衛星。</p>
           ) : (
             <ul className="space-y-1 pb-2">
-              {visible.map((sat) => {
+              {shown.map((sat) => {
                 const selected = sat.noradId === catalog.selectedId
                 return (
                   <li
@@ -157,6 +231,27 @@ export function LeftSidebar({
                   </li>
                 )
               })}
+              {visible.length > shown.length ? (
+                <li className="px-1 pt-1 pb-2 text-center">
+                  <p className="text-[11px] leading-4 text-radar-dim" data-testid="satellite-render-hint">
+                    顯示前 {countFormat.format(shown.length)} / 共 {countFormat.format(visible.length)} 筆，請輸入名稱或 NORAD 縮小範圍
+                  </p>
+                  <button
+                    type="button"
+                    className={`${buttonClass} mt-1.5 w-full px-2 py-1 text-[11px]`}
+                    data-testid="satellite-load-more"
+                    onClick={() =>
+                      setListWindow((current) => ({
+                        query: debouncedQuery,
+                        satellites: catalog.satellites,
+                        limit: current.limit + LIST_PAGE,
+                      }))
+                    }
+                  >
+                    載入更多 (+80)
+                  </button>
+                </li>
+              ) : null}
             </ul>
           )}
         </div>
@@ -188,6 +283,7 @@ export function LeftSidebar({
         onSelect={onSelectPass}
         onMinElevation={setMinElevation}
         onRefresh={passes.refresh}
+        onRehearse={onRehearsePass}
       />
     </aside>
   )

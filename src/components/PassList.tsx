@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react'
+import { Play, RefreshCw } from 'lucide-react'
 import { formatAzimuth, formatClock, formatDateTime, formatDay, formatDuration, formatElevation } from '../lib/format.ts'
 import { passTiming } from '../lib/passSelect.ts'
 import type { PassPrediction } from '../types/tracking.ts'
@@ -16,6 +16,7 @@ export function PassList({
   onSelect,
   onMinElevation,
   onRefresh,
+  onRehearse,
 }: {
   passes: PassPrediction[]
   now: Date
@@ -28,6 +29,7 @@ export function PassList({
   onSelect: (index: number) => void
   onMinElevation: (value: number) => void
   onRefresh: () => void
+  onRehearse: (index: number) => void
 }) {
   const rows = passes
     .map((pass, index) => ({ pass, index }))
@@ -78,6 +80,7 @@ export function PassList({
                 <th className="px-1 py-1 font-medium">MAX</th>
                 <th className="px-1 py-1 font-medium">LOS</th>
                 <th className="px-1 py-1 font-medium">歷時</th>
+                <th className="px-1 py-1 font-medium" />
               </tr>
             </thead>
             <tbody>
@@ -109,6 +112,23 @@ export function PassList({
                       <TimeStamp date={pass.los} fallback="未落下" azimuth={pass.losAzimuthDeg} />
                     </td>
                     <td className="px-1 py-1.5 font-mono text-radar-dim">{duration}</td>
+                    <td className="px-1 py-1.5">
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-0.5 rounded border border-amber-800 px-1 py-0.5 text-[10px] text-amber-100 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label={`預演過境 ${index + 1}`}
+                        title={pass.aos && pass.los ? '從 AOS 預演到 LOS' : '這筆過境沒有完整的 AOS 與 LOS'}
+                        disabled={pass.aos == null || pass.los == null}
+                        data-testid={`rehearse-pass-${index}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onRehearse(index)
+                        }}
+                      >
+                        <Play size={10} />
+                        預演
+                      </button>
+                    </td>
                   </tr>
                 )
               })}

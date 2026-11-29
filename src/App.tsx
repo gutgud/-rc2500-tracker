@@ -3,28 +3,34 @@ import { CenterStage } from './components/CenterStage.tsx'
 import { LeftSidebar } from './components/LeftSidebar.tsx'
 import { MobileTabBar, type MobileTab } from './components/MobileTabBar.tsx'
 import { RightSidebar } from './components/RightSidebar.tsx'
+import { RehearsalBar } from './components/RehearsalBar.tsx'
 import { SerialDrawer } from './components/SerialDrawer.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { useCatalog } from './hooks/useCatalog.ts'
 import { useLiveLook } from './hooks/useLiveLook.ts'
-import { useNow } from './hooks/useNow.ts'
 import { useObserver } from './hooks/useObserver.ts'
 import { usePasses } from './hooks/usePasses.ts'
 import { useAutoTrack } from './hooks/useAutoTrack.ts'
 import { useRotatorLink } from './hooks/useRotatorLink.ts'
+import { useVirtualClock } from './hooks/useVirtualClock.ts'
 import { preferredPassIndex } from './lib/passSelect.ts'
 import { buildTracks } from './lib/track.ts'
 import type { LookSample } from './types/tracking.ts'
 
 export default function App() {
-  const now = useNow()
   const observer = useObserver()
   const catalog = useCatalog()
+  const link = useRotatorLink()
+  const noteRef = useRef(link.note)
+  useEffect(() => {
+    noteRef.current = link.note
+  })
+  const clock = useVirtualClock(() => noteRef.current('模擬過境預演結束'))
+  const now = clock.effective
   const live = useLiveLook(catalog.selected, observer.site, now)
   const passes = usePasses(catalog.selected, observer.site)
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [mobileTab, setMobileTab] = useState<MobileTab>('sky')
-  const link = useRotatorLink()
   const linked = link.status === 'open' || link.status === 'simulator'
   const tracking = useAutoTrack({
     linked,
@@ -57,6 +63,29 @@ export default function App() {
     )
   }, [catalog.selected, observer.site, passes.computedAt, passes.passes])
   const fitKey = `${passIdentity}|${selectedPassIndex}|${observer.site?.latitudeDeg ?? ''}|${observer.site?.longitudeDeg ?? ''}`
+  const renderRehearsalBar = () =>
+    clock.mode === 'simulation' && clock.range ? (
+      <RehearsalBar
+        time={clock.effective}
+        startMs={clock.range.startMs}
+        endMs={clock.range.endMs}
+        playing={clock.playing}
+        speed={clock.speed}
+        atEnd={clock.atEnd}
+        onTogglePlay={clock.togglePlay}
+        onSpeed={clock.changeSpeed}
+        onScrub={clock.scrub}
+        onLive={() => {
+          tracking.disarm()
+          clock.returnToLive()
+        }}
+      />
+    ) : null
+  const startRehearsal = (startMs: number, endMs: number, passIndex: number | null) => {
+    if (!clock.begin(startMs, endMs)) return
+    setPickedPass(passIndex == null ? null : { identity: passIdentity, index: passIndex })
+    setMobileTab('sky')
+  }
 
   useEffect(() => {
     const previous = previousLinkStatus.current
@@ -67,7 +96,7 @@ export default function App() {
   return (
     <div className="dashboard flex h-[100dvh] w-full min-h-0 flex-col overflow-hidden text-radar-ink">
       <TopBar
-        now={now}
+        now={clock.wall}
         site={observer.site}
         error={observer.error}
         locating={observer.locating}
@@ -75,6 +104,7 @@ export default function App() {
         onLocate={observer.locate}
         link={{ ...link, emergencyStop }}
       />
+      {renderRehearsalBar() ? <div className="shrink-0 md:hidden">{renderRehearsalBar()}</div> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[25%_45%_30%]">
         <div className={mobilePaneClass(mobileTab === 'list')}>
           <LeftSidebar
@@ -84,6 +114,11 @@ export default function App() {
             now={now}
             selectedPassIndex={selectedPassIndex}
             onSelectPass={(index) => setPickedPass({ identity: passIdentity, index })}
+            onRehearsePass={(index) => {
+              const pass = passes.passes[index]
+              if (!pass?.aos || !pass.los) return
+              startRehearsal(pass.aos.getTime(), pass.los.getTime(), index)
+            }}
           />
         </div>
         <div className={mobilePaneClass(mobileTab === 'sky')}>
@@ -97,6 +132,7 @@ export default function App() {
             selectedPassIndex={selectedPassIndex}
             fitKey={fitKey}
             rotator={link.position}
+            banner={renderRehearsalBar()}
           />
         </div>
         <div className={mobilePaneClass(mobileTab === 'control')}>
@@ -106,6 +142,8 @@ export default function App() {
           epoch={live.epoch}
           error={live.error}
           now={now}
+          wallNow={clock.wall}
+          onStartRehearsal={(startMs, endMs) => startRehearsal(startMs, endMs, null)}
           rotator={link.position}
           linked={linked}
           autoTrack={tracking.enabled}

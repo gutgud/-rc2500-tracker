@@ -310,6 +310,7 @@ export function useRotatorLink() {
     park,
     cancelPendingAuto: bumpEpoch,
     emergencyStop: stopMotion,
+    note: (text: string) => pushLog('SYS', text),
   }
 }
 
