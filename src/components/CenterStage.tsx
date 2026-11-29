@@ -95,9 +95,9 @@ export function CenterStage({
 }
 
 function emptyMessage(satellite: Satellite | null, observerReady: boolean, error: string | null): string {
-  if (!observerReady && !satellite) return '請設定觀測站，並從左側載入 TLE'
+  if (!observerReady && !satellite) return '請設定觀測站，並從左側選擇 ISS、業餘或氣象載入衛星'
   if (!observerReady) return '請先設定觀測站'
-  if (!satellite) return '請從左側載入或貼上 TLE'
+  if (!satellite) return '請從左側選擇 ISS、業餘或氣象載入衛星'
   return error ?? '沒有軌道解'
 }
 

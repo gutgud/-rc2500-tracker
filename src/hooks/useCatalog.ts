@@ -84,35 +84,27 @@ export function useCatalog() {
       report(`已從 CelesTrak 載入 ${group.label}，共 ${parsed.satellites.length} 筆${skipped}`, 'info')
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return
-      report(error instanceof Error ? error.message : 'CelesTrak 載入失敗', 'error')
+      const reason = error instanceof Error ? error.message : 'CelesTrak 載入失敗'
+      if (groupId === 'iss') {
+        applySampleIss(`${reason} `)
+        return
+      }
+      report(reason, 'error')
     } finally {
       if (abortRef.current === controller) setLoadingGroup(null)
     }
   }
 
-  const loadSample = () => {
+  const applySampleIss = (reason: string) => {
     const parsed = parseTleText(SAMPLE_ISS_TLE, 'sample')
     const first = parsed.satellites[0]
     if (!first) {
-      report('內建 ISS 樣本無法解析', 'error')
+      report(reason, 'error')
       return
     }
     setSatellites((prev) => mergeSatellites(prev, parsed.satellites))
     setSelectedId(first.noradId)
-    report('已載入內建 ISS 樣本。曆元會過期，追蹤前請改從 CelesTrak 更新。', 'info')
-  }
-
-  const addManual = (text: string) => {
-    const parsed = parseTleText(text, 'manual')
-    const first = parsed.satellites[0]
-    if (!first) {
-      report(parsed.errors[0] ?? '沒有解析到有效的 TLE', 'error')
-      return
-    }
-    setSatellites((prev) => mergeSatellites(prev, parsed.satellites))
-    setSelectedId(first.noradId)
-    const skipped = parsed.errors.length > 0 ? `，略過 ${parsed.errors.length} 筆（${parsed.errors[0]}）` : ''
-    report(`已加入 ${parsed.satellites.length} 筆衛星${skipped}`, parsed.errors.length > 0 ? 'error' : 'info')
+    report(`${reason}已改用內建 ISS 樣本。`, 'error')
   }
 
   const select = (noradId: string) => setSelectedId(noradId)
@@ -141,8 +133,6 @@ export function useCatalog() {
     select,
     remove,
     loadGroup,
-    loadSample,
-    addManual,
     clearOnline,
   }
 }
