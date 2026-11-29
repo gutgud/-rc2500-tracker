@@ -1,5 +1,6 @@
 import { LocateFixed } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { formatLat, formatLon, formatMeters } from '../lib/format.ts'
 import type { ObserverSite } from '../types/tracking.ts'
 import { buttonClass, fieldClass } from './ui.ts'
@@ -24,6 +25,8 @@ export function ObserverEditor({
     <div className="relative min-w-0 max-w-full">
       <button
         type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-cyan-950 px-2 py-1 text-left hover:border-cyan-700 md:gap-2 md:px-2.5 md:py-1.5"
       >
@@ -32,17 +35,20 @@ export function ObserverEditor({
           {site ? `${formatLat(site.latitudeDeg)}  ${formatLon(site.longitudeDeg)}  ${formatMeters(site.altitudeM)}` : '觀測站未設定'}
         </span>
       </button>
-      {open ? (
-        <ObserverForm
-          key={siteKey}
-          site={site}
-          error={error}
-          locating={locating}
-          onSave={onSave}
-          onLocate={onLocate}
-          onClose={() => setOpen(false)}
-        />
-      ) : null}
+      {open
+        ? createPortal(
+            <ObserverForm
+              key={siteKey}
+              site={site}
+              error={error}
+              locating={locating}
+              onSave={onSave}
+              onLocate={onLocate}
+              onClose={() => setOpen(false)}
+            />,
+            document.body,
+          )
+        : null}
     </div>
   )
 }
@@ -72,6 +78,14 @@ function ObserverForm({
     latRef.current?.focus()
   }, [])
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   const submit = () => {
     setFormError(null)
     if (!lat.trim() || !lon.trim() || !alt.trim()) {
@@ -87,71 +101,98 @@ function ObserverForm({
   }
 
   const draftAltitude = Number(alt)
+  const gpsAvailable = typeof navigator !== 'undefined' && 'geolocation' in navigator
 
   return (
-    <>
-      <button
-        type="button"
-        aria-label="關閉觀測站設定"
-        className="fixed inset-0 z-30 cursor-default bg-black/25"
-        onClick={onClose}
-      />
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm" onClick={onClose}>
+      <div className="flex min-h-full items-center justify-center p-4">
       <form
-            className="z-40 rounded-lg border border-cyan-800 bg-[#0c1728] p-3 shadow-2xl max-md:fixed max-md:top-20 max-md:right-2 max-md:left-2 md:absolute md:top-full md:left-0 md:mt-2 md:w-80"
-            onSubmit={(event) => {
-              event.preventDefault()
-              submit()
-            }}
-          >
-            <p className="mb-2 text-xs text-radar-dim">東經、北緯為正。海拔單位為公尺，會存入這個瀏覽器。</p>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block text-[11px] text-radar-dim">
-                緯度
-                <input
-                  ref={latRef}
-                  className={`${fieldClass} mt-1`}
-                  inputMode="decimal"
-                  value={lat}
-                  placeholder="25.0330"
-                  onChange={(event) => setLat(event.target.value)}
-                />
-              </label>
-              <label className="block text-[11px] text-radar-dim">
-                經度
-                <input
-                  className={`${fieldClass} mt-1`}
-                  inputMode="decimal"
-                  value={lon}
-                  placeholder="121.5654"
-                  onChange={(event) => setLon(event.target.value)}
-                />
-              </label>
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="observer-dialog-title"
+          data-testid="observer-dialog"
+          className="w-full max-w-md rounded-lg border border-cyan-800 bg-[#0c1728] p-5 shadow-2xl"
+          onClick={(event) => event.stopPropagation()}
+          onSubmit={(event) => {
+            event.preventDefault()
+            submit()
+          }}
+        >
+          <div className="mb-4 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id="observer-dialog-title" className="text-base font-semibold text-slate-100">
+                觀測站位置設定
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-radar-dim">東經、北緯為正。設定會存入這個瀏覽器。</p>
             </div>
-            <label className="mt-2 block text-[11px] text-radar-dim">
-              海拔（公尺）
+            <button
+              type="button"
+              aria-label="關閉"
+              className="shrink-0 rounded-md px-2 py-0.5 text-xl leading-none text-slate-300 hover:bg-cyan-950 hover:text-white"
+              onClick={onClose}
+            >
+              ×
+            </button>
+          </div>
+          <div className="space-y-3">
+            <label className="block text-sm text-cyan-100/90">
+              緯度 (Latitude)
               <input
-                className={`${fieldClass} mt-1`}
+                ref={latRef}
+                className={`${fieldClass} mt-1.5`}
                 inputMode="decimal"
+                aria-label="緯度 (Latitude)"
+                value={lat}
+                placeholder="25.0330"
+                onChange={(event) => setLat(event.target.value)}
+              />
+            </label>
+            <label className="block text-sm text-cyan-100/90">
+              經度 (Longitude)
+              <input
+                className={`${fieldClass} mt-1.5`}
+                inputMode="decimal"
+                aria-label="經度 (Longitude)"
+                value={lon}
+                placeholder="121.5654"
+                onChange={(event) => setLon(event.target.value)}
+              />
+            </label>
+            <label className="block text-sm text-cyan-100/90">
+              海拔高度 (Altitude, m)
+              <input
+                className={`${fieldClass} mt-1.5`}
+                inputMode="decimal"
+                aria-label="海拔高度 (Altitude, m)"
                 value={alt}
                 placeholder="10"
                 onChange={(event) => setAlt(event.target.value)}
               />
             </label>
-            {formError || error ? <p className="mt-2 text-xs text-radar-amber">{formError ?? error}</p> : null}
-            <div className="mt-3 flex gap-2">
-              <button type="submit" className={buttonClass}>
-                儲存
-              </button>
+          </div>
+          {formError || error ? <p className="mt-3 text-xs text-radar-amber">{formError ?? error}</p> : null}
+          <div className="mt-5 flex flex-col gap-2">
+            {gpsAvailable ? (
               <button
                 type="button"
                 className={buttonClass}
                 disabled={locating}
                 onClick={() => onLocate(Number.isFinite(draftAltitude) ? draftAltitude : 0)}
               >
-                {locating ? '定位中…' : '使用目前位置'}
+                {locating ? '定位中…' : '使用瀏覽器 GPS 定位'}
+              </button>
+            ) : null}
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className={buttonClass} onClick={onClose}>
+                取消
+              </button>
+              <button type="submit" className={buttonClass}>
+                儲存並套用
               </button>
             </div>
+          </div>
       </form>
-    </>
+      </div>
+    </div>
   )
 }
