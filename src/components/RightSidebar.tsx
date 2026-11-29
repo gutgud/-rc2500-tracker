@@ -2,12 +2,12 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Crosshair, OctagonX, Square 
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { ControlMode } from '../controlMode.ts'
 import { parseGoto } from '../hardware/autoTrack.ts'
-import { azimuthDelta } from '../lib/angles.ts'
+import { azimuthDelta, normalizeAzimuth } from '../lib/angles.ts'
 import { formatAzimuth, formatElevation, formatKm, formatTleAge, formatUtcDateTime } from '../lib/format.ts'
 import type { LookSample, ObserverSite, Satellite } from '../types/tracking.ts'
 import { DopplerPanel } from './DopplerPanel.tsx'
 import { Panel } from './Panel.tsx'
-import { buttonClass, buttonDangerClass, fieldClass, sectionTitleClass } from './ui.ts'
+import { buttonClass, buttonDangerClass, buttonOnClass, fieldClass, sectionTitleClass } from './ui.ts'
 
 export function RightSidebar({
   satellite,
@@ -23,6 +23,9 @@ export function RightSidebar({
   manualPanel,
   phonePanel,
   linked,
+  keyboardJog,
+  onKeyboardJog,
+  heldJog,
   autoTrack,
   onAutoTrack,
   deadbandText,
@@ -51,6 +54,9 @@ export function RightSidebar({
   manualPanel: ReactNode
   phonePanel: ReactNode
   linked: boolean
+  keyboardJog: boolean
+  onKeyboardJog: (enabled: boolean) => void
+  heldJog: 'U' | 'D' | 'L' | 'R' | null
   autoTrack: boolean
   onAutoTrack: (enabled: boolean) => void
   deadbandText: string
@@ -194,19 +200,40 @@ export function RightSidebar({
         </section>
 
         <section className="rounded-md border border-radar-line bg-radar-surface/40 p-3">
-          <h3 className={`mb-2 ${sectionTitleClass}`}>手動控制</h3>
+          <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className={sectionTitleClass}>手動控制</h3>
+            <label className="ml-auto flex min-h-9 items-center gap-2 text-[11px] font-medium text-radar-ink">
+              <input
+                type="checkbox"
+                className="size-4 accent-radar-green"
+                data-testid="keyboard-jog"
+                checked={keyboardJog}
+                onChange={(event) => onKeyboardJog(event.target.checked)}
+              />
+              鍵盤方向鍵控制
+            </label>
+            {keyboardJog ? (
+              <span className="text-[11px] text-radar-label" data-testid="keyboard-jog-hint">
+                ↑↓←→ 控制 · 放開停止
+              </span>
+            ) : null}
+          </div>
+          <div className="mb-2 grid grid-cols-2 gap-2">
+            <LiveAngle label="雲台方位角 AZ" value={rotator ? `${normalizeAzimuth(rotator.azimuthDeg).toFixed(1)}°` : '—'} testId="rotator-live-az" />
+            <LiveAngle label="雲台仰角 EL" value={rotator ? `${rotator.elevationDeg.toFixed(1)}°` : '—'} testId="rotator-live-el" />
+          </div>
           <div className="mx-auto grid w-40 grid-cols-3 gap-2">
             <span />
-            <PadButton label="仰角上升" command="U" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowUp size={15} /></PadButton>
+            <PadButton label="仰角上升" command="U" pressed={heldJog === 'U'} disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowUp size={15} /></PadButton>
             <span />
-            <PadButton label="方位逆時針" command="L" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowLeft size={15} /></PadButton>
+            <PadButton label="方位逆時針" command="L" pressed={heldJog === 'L'} disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowLeft size={15} /></PadButton>
             <button type="button" aria-label="停止 S" className={`${buttonClass} h-12 flex-col gap-0 px-0`} disabled={!linked} onClick={onStop}>
               <Square size={14} />
               <span className="font-mono text-[9px]">S</span>
             </button>
-            <PadButton label="方位順時針" command="R" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowRight size={15} /></PadButton>
+            <PadButton label="方位順時針" command="R" pressed={heldJog === 'R'} disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowRight size={15} /></PadButton>
             <span />
-            <PadButton label="仰角下降" command="D" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowDown size={15} /></PadButton>
+            <PadButton label="仰角下降" command="D" pressed={heldJog === 'D'} disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowDown size={15} /></PadButton>
             <span />
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_auto]">
@@ -329,6 +356,17 @@ function localInputMs(value: string): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
+function LiveAngle({ label, value, testId }: { label: string; value: string; testId: string }) {
+  return (
+    <div className="min-w-0 rounded-md border border-radar-line bg-radar-panel px-2 py-1.5">
+      <div className="text-[10px] leading-4 text-radar-dim">{label}</div>
+      <div className="metric font-mono text-lg font-semibold text-radar-ink tabular-nums" data-testid={testId}>
+        {value}
+      </div>
+    </div>
+  )
+}
+
 function aimRowLabel(mode: ControlMode): string {
   if (mode === 'manual') return '天線'
   if (mode === 'phone') return '手機'
@@ -342,6 +380,7 @@ function formatSigned(deg: number): string {
 function PadButton({
   label,
   command,
+  pressed,
   disabled,
   onDown,
   onUp,
@@ -349,6 +388,7 @@ function PadButton({
 }: {
   label: string
   command: 'U' | 'D' | 'L' | 'R'
+  pressed: boolean
   disabled: boolean
   onDown: (command: 'U' | 'D' | 'L' | 'R') => void
   onUp: () => void
@@ -375,7 +415,8 @@ function PadButton({
     <button
       type="button"
       aria-label={`${label} ${command}`}
-      className={`${buttonClass} h-12 touch-none flex-col gap-0 px-0`}
+      aria-pressed={pressed}
+      className={`${pressed ? buttonOnClass : buttonClass} h-12 touch-none flex-col gap-0 px-0`}
       disabled={disabled}
       onPointerDown={press}
       onPointerUp={release}

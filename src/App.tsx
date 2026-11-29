@@ -17,6 +17,7 @@ import { useAutoTrack } from './hooks/useAutoTrack.ts'
 import { useRotatorLink } from './hooks/useRotatorLink.ts'
 import { useVirtualClock } from './hooks/useVirtualClock.ts'
 import { usePhoneOrientation } from './hooks/usePhoneOrientation.ts'
+import { useKeyboardJog } from './hooks/useKeyboardJog.ts'
 import { useWt901 } from './hooks/useWt901.ts'
 import { preferredPassIndex } from './lib/passSelect.ts'
 import { buildFallbackTrack, buildPassTracks } from './lib/track.ts'
@@ -29,6 +30,7 @@ export default function App() {
   const sensor = useWt901()
   const phone = usePhoneOrientation()
   const [controlMode, setControlMode] = useState<ControlMode>('rotator')
+  const [keyboardJog, setKeyboardJog] = useState(false)
   const noteRef = useRef(link.note)
   useEffect(() => {
     noteRef.current = link.note
@@ -61,6 +63,16 @@ export default function App() {
     else if (link.status === 'simulator') void link.setSimulator(false)
     setControlMode(next)
   }
+  const keyboardJogActive = keyboardJog && (controlMode === 'rotator' || controlMode === 'simulator')
+  const heldJog = useKeyboardJog({
+    enabled: keyboardJogActive,
+    canSend: linked,
+    onJog: (command) => {
+      tracking.disarm()
+      link.jog(command)
+    },
+    onStop: emergencyStop,
+  })
   const aim = controlMode === 'phone' ? (phone.status === 'running' ? phone.pose : null) : controlMode === 'manual' ? sensor.pose : link.position
   const aimLabel = controlMode === 'phone' ? '手機指向' : controlMode === 'manual' ? '天線指向' : '雲台'
   const [pickedPass, setPickedPass] = useState<{ identity: string; index: number } | null>(null)
@@ -218,6 +230,9 @@ export default function App() {
             />
           }
           linked={linked}
+          keyboardJog={keyboardJog}
+          onKeyboardJog={setKeyboardJog}
+          heldJog={heldJog}
           autoTrack={tracking.enabled}
           onAutoTrack={tracking.setAutoTrack}
           deadbandText={tracking.deadbandText}

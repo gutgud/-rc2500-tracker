@@ -6,6 +6,7 @@ import type { LinkStatus } from '../hooks/useRotatorLink.ts'
 import { formatClock, formatUtcClock } from '../lib/format.ts'
 import type { ObserverSite } from '../types/tracking.ts'
 import { ContactButton } from './ContactButton.tsx'
+import { FullscreenButton } from './FullscreenButton.tsx'
 import { ObserverEditor } from './ObserverEditor.tsx'
 import { useTheme } from '../hooks/useTheme.ts'
 import { buttonPrimaryClass } from './ui.ts'
@@ -125,6 +126,7 @@ export function TopBar({
           {toDaylight ? <Sun size={15} /> : <Moon size={15} />}
           {toDaylight ? '日間' : '夜間'}
         </button>
+        <FullscreenButton />
         <button
           type="button"
           data-testid="emergency-stop"
