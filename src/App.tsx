@@ -138,6 +138,7 @@ export default function App() {
         <div className={mobilePaneClass(mobileTab === 'control')}>
           <RightSidebar
           satellite={catalog.selected}
+          observer={observer.site}
           look={live.look}
           epoch={live.epoch}
           error={live.error}

@@ -3,12 +3,14 @@ import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { parseGoto } from '../hardware/autoTrack.ts'
 import { azimuthDelta } from '../lib/angles.ts'
 import { formatAzimuth, formatElevation, formatKm, formatTleAge, formatUtcDateTime } from '../lib/format.ts'
-import type { LookSample, Satellite } from '../types/tracking.ts'
+import type { LookSample, ObserverSite, Satellite } from '../types/tracking.ts'
+import { DopplerPanel } from './DopplerPanel.tsx'
 import { Panel } from './Panel.tsx'
 import { buttonClass, fieldClass } from './ui.ts'
 
 export function RightSidebar({
   satellite,
+  observer,
   look,
   epoch,
   error,
@@ -33,6 +35,7 @@ export function RightSidebar({
   onStop,
 }: {
   satellite: Satellite | null
+  observer: ObserverSite | null
   look: LookSample | null
   epoch: Date | null
   error: string | null
@@ -114,6 +117,8 @@ export function RightSidebar({
           </dl>
           <p className="mt-2 text-[10px] leading-4 text-radar-dim">連線後每 {pollIntervalMs} ms 送出 C2。仰角低於 0° 時不會送出追蹤指令。</p>
         </section>
+
+        <DopplerPanel satellite={satellite} observer={observer} effectiveTime={now} />
 
         <section className={`space-y-2 rounded-md border p-3 ${autoTrack ? 'border-cyan-400 shadow-[0_0_18px_rgba(34,211,238,0.15)]' : 'border-cyan-950'}`}>
           <h3 className="text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">自動追蹤</h3>
