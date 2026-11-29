@@ -32,8 +32,10 @@ export function TopBar({
   onLocate: (fallbackAltitudeM: number) => void
   link: {
     status: LinkStatus
+    fault: string | null
     picking: boolean
     serialSupported: boolean
+    serialTransport: 'web-serial' | 'bluetooth-spp' | 'none'
     baudRate: BaudRate
     setBaudRate: (baudRate: number) => void
     connect: () => void
@@ -46,10 +48,11 @@ export function TopBar({
   phoneStatus: PhoneSensorStatus
 }) {
   const connectDisabled = link.picking || (link.status !== 'open' && !link.serialSupported)
+  const bluetooth = link.serialTransport === 'bluetooth-spp'
   const { theme, toggle } = useTheme()
   const toDaylight = theme === 'dark'
   return (
-    <header className="z-40 shrink-0 overflow-x-hidden border-b border-radar-line bg-radar-panel">
+    <header className="z-40 shrink-0 overflow-x-hidden border-b border-radar-line bg-radar-panel pt-[env(safe-area-inset-top)]">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 md:gap-3 md:px-3 md:py-2">
       <div className="flex min-w-0 items-center gap-2 md:shrink-0 md:pr-2">
         <Satellite size={18} className="shrink-0 text-radar-label" />
@@ -64,7 +67,13 @@ export function TopBar({
         <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected, phoneStatus)}`} data-testid="link-status">
           {statusLabel(controlMode, link.status, sensorConnected, phoneStatus)}
         </span>
-        {controlMode === 'rotator' ? <span className="hidden text-[10px] text-radar-dim md:inline">瀏覽器直連 (Web Serial API)</span> : null}
+        {link.fault ? (
+          <span className="min-w-0 max-w-full truncate text-[10px] text-radar-amber" data-testid="link-fault" title={link.fault}>
+            {link.fault}
+          </span>
+        ) : null}
+        {controlMode === 'rotator' && !bluetooth ? <span className="hidden text-[10px] text-radar-dim md:inline">瀏覽器直連 (Web Serial API)</span> : null}
+        {controlMode === 'rotator' && bluetooth ? <span className="hidden text-[10px] text-radar-dim md:inline">經典藍牙 SPP</span> : null}
         {controlMode === 'rotator' ? (
         <>
         <label className="flex items-center gap-1 text-[10px] text-radar-dim">
@@ -88,12 +97,12 @@ export function TopBar({
           type="button"
           data-testid="connect-serial"
           disabled={connectDisabled}
-          title={link.serialSupported ? '瀏覽器直連 (Web Serial API)' : '需要 Chrome 或 Edge 的 Web Serial'}
+          title={bluetooth ? '藍牙雲台 (SPP)' : link.serialSupported ? '瀏覽器直連 (Web Serial API)' : '需要 Chrome 或 Edge 的 Web Serial'}
           className={buttonPrimaryClass}
           onClick={() => (link.status === 'open' ? link.disconnect() : link.connect())}
         >
           {link.status === 'open' ? <Unplug size={14} /> : <Plug size={14} />}
-          {link.picking ? '選擇串口…' : link.status === 'open' ? '斷開串口' : '連接串口'}
+          {link.picking ? (bluetooth ? '選擇藍牙…' : '選擇串口…') : link.status === 'open' ? (bluetooth ? '斷開藍牙' : '斷開串口') : bluetooth ? '連接藍牙' : '連接串口'}
         </button>
         </>
         ) : null}

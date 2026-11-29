@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { appendCarriageReturn, appendLineEnding, encodeGoto, encodeJog, encodeQuery, encodeStop, isAscii, parsePositionLine, type LineEnding, type RotatorPose } from '../hardware/gs232b.ts'
 import { GS232B_PORT_OPTIONS, isBaudRate, type BaudRate } from '../hardware/portOptions.ts'
-import { forceCleanup, isPortSelectionCancelled, openSerialPort, serialAvailable, type SerialSession } from '../hardware/serialManager.ts'
+import { forceCleanup, isPortSelectionCancelled, openSerialPort, serialAvailable, serialTransport, type SerialSession } from '../hardware/serialManager.ts'
 import { RotatorSimulator } from '../hardware/simulator.ts'
 
 export type LinkStatus = 'idle' | 'open' | 'simulator'
@@ -24,6 +24,7 @@ export function useRotatorLink() {
   const [pollIntervalMs, setPollIntervalMs] = useState(DEFAULT_POLL_MS)
   const [position, setPosition] = useState<RotatorPose | null>(null)
   const [logs, setLogs] = useState<SerialLogEntry[]>([])
+  const [fault, setFault] = useState<string | null>(null)
   const modeRef = useRef<LinkStatus>('idle')
   const pickingRef = useRef(false)
   const attemptRef = useRef(0)
@@ -101,7 +102,9 @@ export function useRotatorLink() {
     if (!session) return
     try {
       await session.close()
-      if (announce) pushLog('SYS', '已依序執行 reader.cancel、releaseLock、writer.close、releaseLock、port.close')
+      if (announce) {
+        pushLog('SYS', session.transport === 'bluetooth-spp' ? '已斷開藍牙雲台' : '已依序執行 reader.cancel、releaseLock、writer.close、releaseLock、port.close')
+      }
     } catch (error) {
       pushLog('SYS', `斷開時發生錯誤：${errorText(error)}。可以再連一次`)
     }
@@ -117,6 +120,7 @@ export function useRotatorLink() {
     attemptRef.current = attempt
     pickingRef.current = true
     setPicking(true)
+    setFault(null)
     try {
       const session = await openSerialPort({
         baudRate,
@@ -131,6 +135,11 @@ export function useRotatorLink() {
           sessionRef.current = null
           setPosition(null)
           setMode('idle')
+          setFault(message)
+          pushLog('SYS', message)
+        },
+        onStatus: (message) => {
+          setFault(message)
           pushLog('SYS', message)
         },
       })
@@ -142,6 +151,7 @@ export function useRotatorLink() {
       simulatorRef.current = null
       sessionRef.current = session
       setPosition(null)
+      setFault(null)
       setMode('open')
       const signals = session.dtrRts === 'set' ? 'DTR/RTS 已開啟' : '此驅動不支援 DTR/RTS，已略過'
       pushLog(
@@ -154,7 +164,9 @@ export function useRotatorLink() {
         pushLog('SYS', '已取消選擇串口')
         return
       }
-      pushLog('SYS', `連線失敗：${errorText(error)}`)
+      const message = `連線失敗：${errorText(error)}`
+      setFault(message)
+      pushLog('SYS', message)
     } finally {
       pickingRef.current = false
       setPicking(false)
@@ -207,7 +219,9 @@ export function useRotatorLink() {
     try {
       await session.write(wire)
     } catch (error) {
-      pushLog('SYS', `送出失敗：${errorText(error)}`)
+      const message = `送出失敗：${errorText(error)}`
+      setFault(message)
+      pushLog('SYS', message)
     }
   }
 
@@ -291,8 +305,10 @@ export function useRotatorLink() {
 
   return {
     status,
+    fault,
     picking,
     serialSupported: serialAvailable(),
+    serialTransport: serialTransport(),
     baudRate,
     setBaudRate: changeBaudRate,
     pollIntervalMs,

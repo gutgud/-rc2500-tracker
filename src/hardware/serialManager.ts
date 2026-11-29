@@ -1,10 +1,15 @@
+import { Capacitor } from '@capacitor/core'
+import { BluetoothSerial, type BluetoothDevice as SppDevice } from '@e-is/capacitor-bluetooth-serial'
 import { createLineBuffer, isAscii, toAsciiBytes } from './gs232b.ts'
 import { serialOptions } from './portOptions.ts'
+
+export type SerialTransport = 'web-serial' | 'bluetooth-spp'
 
 export type SerialSession = {
   baudRate: number
   label: string
   dtrRts: 'set' | 'skipped'
+  transport: SerialTransport
   write(text: string): Promise<void>
   close(): Promise<void>
 }
@@ -29,8 +34,13 @@ export async function releaseSerialPort(session: PortSession): Promise<void> {
   await session.port.close()
 }
 
+export function serialTransport(): SerialTransport | 'none' {
+  if (Capacitor.isNativePlatform()) return 'bluetooth-spp'
+  return typeof navigator !== 'undefined' && 'serial' in navigator ? 'web-serial' : 'none'
+}
+
 export function serialAvailable(): boolean {
-  return typeof navigator !== 'undefined' && 'serial' in navigator
+  return serialTransport() !== 'none'
 }
 
 export async function openSerialPort(options: {
@@ -38,7 +48,9 @@ export async function openSerialPort(options: {
   onRaw: (text: string) => void
   onLine: (line: string) => void
   onDisconnect: (message: string) => void
+  onStatus?: (message: string) => void
 }): Promise<SerialSession> {
+  if (Capacitor.isNativePlatform()) return openBluetoothSpp(options)
   if (!serialAvailable()) throw new Error('這個瀏覽器沒有 Web Serial')
   const port = await navigator.serial.requestPort()
   await port.open(serialOptions(options.baudRate))
@@ -120,6 +132,7 @@ export async function openSerialPort(options: {
     baudRate: options.baudRate,
     label: portLabel(port),
     dtrRts,
+    transport: 'web-serial',
     async write(text: string) {
       if (!isAscii(text)) throw new Error('GS-232B 只接受 ASCII')
       await writer.write(toAsciiBytes(text))
@@ -180,5 +193,236 @@ function watchPageUnload(): void {
   unloadBound = true
   window.addEventListener('beforeunload', () => {
     forceCleanup()
+  })
+}
+
+const SPP_QUERY_MS = 1000
+
+async function openBluetoothSpp(options: {
+  baudRate: number
+  onRaw: (text: string) => void
+  onLine: (line: string) => void
+  onDisconnect: (message: string) => void
+  onStatus?: (message: string) => void
+}): Promise<SerialSession> {
+  const state = await BluetoothSerial.enable()
+  if (!state.enabled) throw new Error('無法開啟藍牙')
+  const choice = await requestBluetoothChoice(async () => {
+    const result = await BluetoothSerial.scan()
+    return uniqueSppDevices(result.devices ?? [])
+  })
+  await connectSpp(choice.address)
+  return startBluetoothSession(choice, options)
+}
+
+async function connectSpp(address: string): Promise<void> {
+  try {
+    await BluetoothSerial.connect({ address })
+  } catch (error) {
+    const secureMessage = errorText(error)
+    await settle(() => BluetoothSerial.disconnect({ address }))
+    try {
+      await BluetoothSerial.connectInsecure({ address })
+    } catch (insecureError) {
+      const insecureMessage = errorText(insecureError)
+      throw new Error(`安全連線失敗：${secureMessage}；非加密連線失敗：${insecureMessage}`)
+    }
+  }
+}
+
+function startBluetoothSession(
+  choice: SppChoice,
+  options: {
+    baudRate: number
+    onRaw: (text: string) => void
+    onLine: (line: string) => void
+    onDisconnect: (message: string) => void
+    onStatus?: (message: string) => void
+  },
+): SerialSession {
+  const buffer = createLineBuffer()
+  const address = choice.address
+  let settled = false
+  let remoteNotified = false
+  let querying = false
+  let readListener: { remove(): Promise<void> } | null = null
+
+  const report = (message: string) => {
+    options.onStatus?.(message)
+  }
+
+  const emit = (text: string) => {
+    if (!text) return
+    console.log('[SPP RX]', text)
+    options.onRaw(text)
+    for (const line of buffer.push(text)) if (line) options.onLine(line)
+  }
+
+  const drop = (message: string) => {
+    if (remoteNotified) return
+    remoteNotified = true
+    void shutdown('remote', message)
+  }
+
+  const queryPosition = async () => {
+    if (settled || querying) return
+    querying = true
+    try {
+      await BluetoothSerial.write({ address, value: 'C2\r\n' })
+      console.log('[SPP TX]', 'C2\\r\\n ok')
+    } catch (error) {
+      const message = `C2 查詢失敗：${errorText(error)}`
+      console.log('[SPP TX]', message)
+      report(message)
+    } finally {
+      querying = false
+    }
+  }
+
+  const queryTimer = window.setInterval(() => {
+    void queryPosition()
+  }, SPP_QUERY_MS)
+
+  const cleanup = () => {
+    void shutdown('local', '')
+  }
+  activeCleanup = cleanup
+  watchPageUnload()
+
+  void (async () => {
+    try {
+      const listener = await BluetoothSerial.addListener('onRead', (result) => {
+        if (!settled) emit(result.value ?? '')
+      })
+      if (settled) {
+        await listener.remove()
+        return
+      }
+      readListener = listener
+      await BluetoothSerial.startNotifications({ address, delimiter: '\r' })
+      await queryPosition()
+    } catch (error) {
+      drop(`藍牙通知失敗：${errorText(error)}`)
+    }
+  })()
+
+  async function shutdown(reason: 'local' | 'remote', message: string): Promise<void> {
+    if (settled) return
+    settled = true
+    window.clearInterval(queryTimer)
+    if (activeCleanup === cleanup) activeCleanup = null
+    await settle(() => readListener?.remove() ?? Promise.resolve())
+    await settle(() => BluetoothSerial.stopNotifications({ address }))
+    await settle(() => BluetoothSerial.disconnect({ address }))
+    if (reason === 'remote') options.onDisconnect(message)
+  }
+
+  return {
+    baudRate: options.baudRate,
+    label: choice.name ? `${choice.name} ${choice.address}` : choice.address,
+    dtrRts: 'skipped',
+    transport: 'bluetooth-spp',
+    async write(text: string) {
+      if (!isAscii(text)) throw new Error('GS-232B 只接受 ASCII')
+      const value = text === 'C2\r' ? 'C2\r\n' : text
+      try {
+        await BluetoothSerial.write({ address, value })
+        console.log('[SPP TX]', value.replaceAll('\r', '\\r').replaceAll('\n', '\\n'), 'ok')
+      } catch (error) {
+        console.log('[SPP TX]', errorText(error))
+        throw error instanceof Error ? error : new Error(errorText(error))
+      }
+    },
+    close() {
+      return shutdown('local', '')
+    },
+  }
+}
+
+type SppChoice = { name: string; address: string }
+
+function uniqueSppDevices(devices: SppDevice[]): SppChoice[] {
+  const seen = new Set<string>()
+  const choices: SppChoice[] = []
+  for (const device of devices) {
+    const address = device.address?.trim()
+    if (!address || seen.has(address)) continue
+    seen.add(address)
+    choices.push({ name: device.name?.trim() ?? '', address })
+  }
+  choices.sort((left, right) => (left.name || left.address).localeCompare(right.name || right.address, 'zh-Hant'))
+  return choices
+}
+
+function requestBluetoothChoice(load: () => Promise<SppChoice[]>): Promise<SppChoice> {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const overlay = document.createElement('div')
+    overlay.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm'
+    const dialog = document.createElement('div')
+    dialog.className = 'flex max-h-[80vh] w-full max-w-md flex-col rounded-md border border-radar-line bg-radar-panel p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)]'
+    dialog.setAttribute('role', 'dialog')
+    dialog.setAttribute('aria-modal', 'true')
+    dialog.setAttribute('aria-labelledby', 'spp-dialog-title')
+    dialog.dataset.testid = 'spp-picker'
+    dialog.tabIndex = -1
+
+    const title = document.createElement('h2')
+    title.id = 'spp-dialog-title'
+    title.className = 'text-base font-semibold text-radar-ink'
+    title.textContent = '選擇藍牙雲台 (SPP)'
+    const hint = document.createElement('p')
+    hint.className = 'mt-1 text-[11px] leading-4 text-radar-dim'
+    hint.textContent = '正在搜尋附近的藍牙裝置…'
+    const list = document.createElement('div')
+    list.className = 'mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto'
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.className = 'mt-3 min-h-9 w-full rounded-md border border-radar-edge bg-radar-surface px-2.5 py-1.5 text-xs font-medium text-radar-label'
+    cancel.textContent = '取消'
+
+    const finish = (action: () => void) => {
+      if (settled) return
+      settled = true
+      window.removeEventListener('keydown', onKey)
+      overlay.remove()
+      action()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') finish(() => reject(new DOMException('已取消選擇藍牙雲台', 'NotFoundError')))
+    }
+    cancel.addEventListener('click', () => finish(() => reject(new DOMException('已取消選擇藍牙雲台', 'NotFoundError'))))
+    overlay.addEventListener('click', () => finish(() => reject(new DOMException('已取消選擇藍牙雲台', 'NotFoundError'))))
+    dialog.addEventListener('click', (event) => event.stopPropagation())
+
+    dialog.append(title, hint, list, cancel)
+    overlay.append(dialog)
+    document.body.append(overlay)
+    window.addEventListener('keydown', onKey)
+    dialog.focus()
+
+    void load()
+      .then((devices) => {
+        if (settled) return
+        hint.textContent = devices.length === 0 ? '沒有找到可連線的藍牙裝置。請確認 RC2500 已開啟並可被搜尋。' : '點選已搜尋到的 RC2500。'
+        for (const device of devices) {
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'flex w-full min-h-11 flex-col items-start rounded-md border border-radar-line bg-radar-surface px-3 py-2 text-left hover:bg-radar-hover'
+          button.dataset.testid = 'spp-device'
+          const name = document.createElement('span')
+          name.className = 'text-sm font-medium text-radar-ink'
+          name.textContent = device.name || '未命名裝置'
+          const address = document.createElement('span')
+          address.className = 'font-mono text-[11px] text-radar-dim'
+          address.textContent = device.address
+          button.append(name, address)
+          button.addEventListener('click', () => finish(() => resolve(device)))
+          list.append(button)
+        }
+      })
+      .catch((error: unknown) => {
+        finish(() => reject(error instanceof Error ? error : new Error('藍牙搜尋失敗')))
+      })
   })
 }

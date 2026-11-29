@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VR2YIM 衛星追蹤</string>
+    <string name="title_activity_main">VR2YIM 衛星追蹤</string>
+    <string name="package_name">com.vr2yim.rc2500tracker</string>
+    <string name="custom_url_scheme">com.vr2yim.rc2500tracker</string>
+</resources>

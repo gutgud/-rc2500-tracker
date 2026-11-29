@@ -7,7 +7,7 @@ import {
   type Wt901Calibration,
   type Wt901Sample,
 } from '../hardware/wt901.ts'
-import { bindWt901Notify, WT901_OPTIONAL_SERVICES } from '../utils/wt9011dcl.ts'
+import { openWt901, wt901Available, type Wt901Connection } from '../utils/wt9011dcl.ts'
 
 const STORAGE_KEY = 'rc2500.wt901'
 const SAMPLE_INTERVAL_MS = 50
@@ -20,8 +20,7 @@ export function useWt901() {
   const [sample, setSample] = useState<Wt901Sample | null>(null)
   const [calibration, setCalibration] = useState<Wt901Calibration>(readCalibration)
   const sampleRef = useRef<Wt901Sample | null>(null)
-  const deviceRef = useRef<BluetoothDevice | null>(null)
-  const notifyRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null)
+  const connectionRef = useRef<Wt901Connection | null>(null)
   const bufferRef = useRef<number[]>([])
   const lastSampleMs = useRef(0)
 
@@ -37,77 +36,66 @@ export function useWt901() {
 
   useEffect(() => {
     return () => {
-      void release(deviceRef.current, notifyRef.current)
-      deviceRef.current = null
-      notifyRef.current = null
+      const connection = connectionRef.current
+      connectionRef.current = null
+      void connection?.close()
     }
   }, [])
 
   const disconnect = async () => {
-    const device = deviceRef.current
-    const notify = notifyRef.current
-    deviceRef.current = null
-    notifyRef.current = null
+    const connection = connectionRef.current
+    connectionRef.current = null
     bufferRef.current = []
     sampleRef.current = null
     setSample(null)
     setStatus('idle')
     setMessage(null)
-    await release(device, notify)
+    await connection?.close()
   }
 
   const connect = async () => {
     if (status === 'connecting' || status === 'open') return
-    const bluetooth = navigator.bluetooth
-    if (!bluetooth) {
+    if (!wt901Available()) {
       setStatus('error')
       setMessage('這個瀏覽器沒有 Web Bluetooth，請改用 Chrome 或 Edge')
       return
     }
     setStatus('connecting')
     setMessage(null)
+    let connection: Wt901Connection | null = null
     try {
-      const device = await bluetooth.requestDevice({
-        filters: [{ namePrefix: 'WT' }, ...WT901_OPTIONAL_SERVICES.map((service) => ({ services: [service] }))],
-        optionalServices: [...WT901_OPTIONAL_SERVICES],
-      })
-      const server = await device.gatt?.connect()
-      if (!server) throw new Error('裝置沒有 GATT')
-      const notify = await bindWt901Notify(server)
       bufferRef.current = []
-      const onValue = (event: Event) => {
-        const view = characteristicValue(event.target)
-        if (!view) return
-        const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
-        bufferRef.current.push(...bytes)
-        if (bufferRef.current.length > 256) bufferRef.current.splice(0, bufferRef.current.length - 256)
-        const samples = consumeWitPackets(bufferRef.current)
-        const latest = samples[samples.length - 1]
-        if (!latest) return
-        const now = performance.now()
-        if (now - lastSampleMs.current < SAMPLE_INTERVAL_MS) return
-        lastSampleMs.current = now
-        sampleRef.current = latest
-        setSample(latest)
-      }
-      notify.addEventListener('characteristicvaluechanged', onValue)
-      await notify.startNotifications()
-      device.addEventListener('gattserverdisconnected', () => {
-        if (deviceRef.current !== device) return
-        deviceRef.current = null
-        notifyRef.current = null
-        sampleRef.current = null
-        setSample(null)
-        setStatus('idle')
-        setMessage('藍牙已斷線')
+      connection = await openWt901({
+        onValue: (view) => {
+          const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
+          bufferRef.current.push(...bytes)
+          if (bufferRef.current.length > 256) bufferRef.current.splice(0, bufferRef.current.length - 256)
+          const samples = consumeWitPackets(bufferRef.current)
+          const latest = samples[samples.length - 1]
+          if (!latest) return
+          const now = performance.now()
+          if (now - lastSampleMs.current < SAMPLE_INTERVAL_MS) return
+          lastSampleMs.current = now
+          sampleRef.current = latest
+          setSample(latest)
+        },
+        onDisconnect: () => {
+          if (connectionRef.current !== connection) return
+          connectionRef.current = null
+          sampleRef.current = null
+          setSample(null)
+          setStatus('idle')
+          setMessage('藍牙已斷線')
+        },
       })
-      deviceRef.current = device
-      notifyRef.current = notify
+      connectionRef.current = connection
       setStatus('open')
-      setMessage(device.name ? `已連接 ${device.name}` : '已連接 WT9011DCL')
+      setMessage(connection.label)
     } catch (error) {
+      connectionRef.current = null
+      await connection?.close()
       setStatus('error')
-      setMessage(error instanceof DOMException && error.name === 'NotFoundError' ? '已取消選擇裝置' : `連線失敗：${errorText(error)}`)
+      setMessage(isWt901Cancelled(error) ? '已取消選擇裝置' : `連線失敗：${errorText(error)}`)
     }
   }
 
@@ -130,7 +118,7 @@ export function useWt901() {
   const clearCalibration = () => setCalibration(DEFAULT_WT901_CALIBRATION)
 
   return {
-    supported: typeof navigator !== 'undefined' && !!navigator.bluetooth,
+    supported: wt901Available(),
     status,
     message,
     sample,
@@ -142,19 +130,6 @@ export function useWt901() {
     zeroAzimuth,
     zeroElevation,
     clearCalibration,
-  }
-}
-
-async function release(device: BluetoothDevice | null, notify: BluetoothRemoteGATTCharacteristic | null) {
-  try {
-    await notify?.stopNotifications()
-  } catch {
-    // 斷線時通知可能已經停止。
-  }
-  try {
-    device?.gatt?.disconnect()
-  } catch {
-    // 裝置已經離開。
   }
 }
 
@@ -180,10 +155,10 @@ function numberOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
-function characteristicValue(target: EventTarget | null): DataView | null {
-  if (!target || !('value' in target)) return null
-  const value = (target as { value?: unknown }).value
-  return value instanceof DataView ? value : null
+function isWt901Cancelled(error: unknown): boolean {
+  if (error instanceof DOMException && (error.name === 'NotFoundError' || error.name === 'AbortError')) return true
+  const message = error instanceof Error ? error.message : ''
+  return /cancel/i.test(message)
 }
 
 function errorText(error: unknown): string {
