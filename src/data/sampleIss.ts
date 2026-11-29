@@ -1,0 +1,5 @@
+/** Offline ISS element set captured from CelesTrak on 2026-11-28. Prefer a live fetch. */
+export const SAMPLE_ISS_TLE = `ISS (ZARYA)
+1 25544U 98067A   26332.04031741  .00004674  00000+0  90938-4 0  9999
+2 25544  51.6312 209.2135 0007395  72.8625 287.3173 15.49639368597158
+`

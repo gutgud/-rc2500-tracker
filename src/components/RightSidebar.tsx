@@ -1,0 +1,287 @@
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Crosshair, OctagonX, Square } from 'lucide-react'
+import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { parseGoto } from '../hardware/autoTrack.ts'
+import { azimuthDelta } from '../lib/angles.ts'
+import { formatAzimuth, formatElevation, formatKm, formatTleAge, formatUtcDateTime } from '../lib/format.ts'
+import type { LookSample, Satellite } from '../types/tracking.ts'
+import { Panel } from './Panel.tsx'
+import { buttonClass, fieldClass } from './ui.ts'
+
+export function RightSidebar({
+  satellite,
+  look,
+  epoch,
+  error,
+  now,
+  rotator,
+  linked,
+  autoTrack,
+  onAutoTrack,
+  deadbandText,
+  onDeadbandText,
+  intervalText,
+  onIntervalText,
+  pollIntervalMs,
+  onPollIntervalMs,
+  trackNotice,
+  onJogStart,
+  onJogStop,
+  onGoto,
+  onPark,
+  onStop,
+}: {
+  satellite: Satellite | null
+  look: LookSample | null
+  epoch: Date | null
+  error: string | null
+  now: Date
+  rotator: { azimuthDeg: number; elevationDeg: number } | null
+  linked: boolean
+  autoTrack: boolean
+  onAutoTrack: (enabled: boolean) => void
+  deadbandText: string
+  onDeadbandText: (value: string) => void
+  intervalText: string
+  onIntervalText: (value: string) => void
+  pollIntervalMs: number
+  onPollIntervalMs: (value: number) => void
+  trackNotice: string | null
+  onJogStart: (command: 'U' | 'D' | 'L' | 'R') => void
+  onJogStop: () => void
+  onGoto: (azimuthDeg: number, elevationDeg: number) => void
+  onPark: () => void
+  onStop: () => void
+}) {
+  const [gotoAzimuth, setGotoAzimuth] = useState('')
+  const [gotoElevation, setGotoElevation] = useState('')
+  const [gotoError, setGotoError] = useState<string | null>(null)
+  const age = epoch ? formatTleAge(epoch, now) : null
+
+  return (
+    <Panel title="遙測與控制" icon={<Crosshair size={14} className="text-radar-cyan" />} className="border-l border-cyan-950">
+      <div className="space-y-4 px-3 py-3">
+        <section>
+          <h3 className="text-sm text-slate-100">{satellite?.name ?? '未選擇衛星'}</h3>
+          <p className="font-mono text-[11px] text-radar-dim">
+            {satellite ? `NORAD ${satellite.noradId}` : 'NORAD —'}
+            {epoch ? ` · 曆元 ${formatUtcDateTime(epoch)}` : ''}
+          </p>
+          {age ? <p className={`text-[11px] ${age.stale ? 'text-radar-amber' : 'text-radar-dim'}`}>TLE 曆元 {age.text}{age.stale ? '，軌道誤差可能偏大' : ''}</p> : null}
+          {error ? <p className="mt-1 text-xs text-radar-amber">{error}</p> : null}
+        </section>
+
+        <section>
+          <h3 className="mb-2 text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">即時角度</h3>
+          <table className="w-full border-collapse text-left font-mono text-xs">
+            <thead className="text-[10px] tracking-wide text-radar-dim">
+              <tr>
+                <th className="py-1 font-medium" />
+                <th className="py-1 font-medium">方位角</th>
+                <th className="py-1 font-medium">仰角</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="text-radar-cyan">
+                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">目標</th>
+                <td data-testid="target-az">{look ? formatAzimuth(look.azimuthDeg) : '—'}</td>
+                <td data-testid="target-el">{look ? formatElevation(look.elevationDeg) : '—'}</td>
+              </tr>
+              <tr className="text-rose-300">
+                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">雲台</th>
+                <td data-testid="rotator-az">{rotator ? formatAzimuth(rotator.azimuthDeg) : '—'}</td>
+                <td data-testid="rotator-el">{rotator ? formatElevation(rotator.elevationDeg) : '—'}</td>
+              </tr>
+              <tr>
+                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">誤差</th>
+                <td data-testid="rotator-az-error">{look && rotator ? formatSigned(azimuthDelta(rotator.azimuthDeg, look.azimuthDeg)) : '—'}</td>
+                <td data-testid="rotator-el-error">{look && rotator ? formatSigned(look.elevationDeg - rotator.elevationDeg) : '—'}</td>
+              </tr>
+            </tbody>
+          </table>
+          <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <dt className="text-[10px] text-radar-dim">斜距</dt>
+              <dd className="font-mono text-slate-100">{look ? `${formatKm(look.rangeKm)} km` : '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] text-radar-dim">軌道高度</dt>
+              <dd className="font-mono text-slate-100">{look ? `${formatKm(look.altitudeKm)} km` : '—'}</dd>
+            </div>
+          </dl>
+          <p className="mt-2 text-[10px] leading-4 text-radar-dim">連線後每 {pollIntervalMs} ms 送出 C2。仰角低於 0° 時不會送出追蹤指令。</p>
+        </section>
+
+        <section className={`space-y-2 rounded-md border p-3 ${autoTrack ? 'border-cyan-400 shadow-[0_0_18px_rgba(34,211,238,0.15)]' : 'border-cyan-950'}`}>
+          <h3 className="text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">自動追蹤</h3>
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-100">
+            <input
+              type="checkbox"
+              className="accent-cyan-400"
+              data-testid="auto-track"
+              checked={autoTrack}
+              disabled={!linked}
+              onChange={(event) => onAutoTrack(event.target.checked)}
+            />
+            自動追蹤 (Auto Track)
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-[11px] text-radar-dim">
+              C2（ms）
+              <input
+                className={`${fieldClass} mt-1`}
+                type="number"
+                min={100}
+                max={5000}
+                step={100}
+                aria-label="C2 輪詢間隔"
+                data-testid="poll-interval"
+                value={pollIntervalMs}
+                onChange={(event) => onPollIntervalMs(Number(event.target.value))}
+              />
+            </label>
+            <label className="text-[11px] text-radar-dim">
+              死區（度）
+              <input
+                className={`${fieldClass} mt-1`}
+                inputMode="decimal"
+                aria-label="死區"
+                data-testid="deadband"
+                value={deadbandText}
+                onChange={(event) => onDeadbandText(event.target.value)}
+              />
+            </label>
+            <label className="text-[11px] text-radar-dim">
+              間隔（ms）
+              <input
+                className={`${fieldClass} mt-1`}
+                inputMode="numeric"
+                aria-label="移動指令間隔"
+                data-testid="command-interval"
+                value={intervalText}
+                onChange={(event) => onIntervalText(event.target.value)}
+              />
+            </label>
+          </div>
+          {trackNotice ? (
+            <p className="text-xs text-radar-amber" data-testid="track-notice">
+              {trackNotice}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="rounded-md border border-cyan-950 p-3">
+          <h3 className="mb-2 text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">手動控制</h3>
+          <div className="mx-auto grid w-40 grid-cols-3 gap-2">
+            <span />
+            <PadButton label="仰角上升" command="U" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowUp size={15} /></PadButton>
+            <span />
+            <PadButton label="方位逆時針" command="L" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowLeft size={15} /></PadButton>
+            <button type="button" aria-label="停止 S" className={`${buttonClass} h-12 flex-col gap-0 px-0`} disabled={!linked} onClick={onStop}>
+              <Square size={14} />
+              <span className="font-mono text-[9px]">S</span>
+            </button>
+            <PadButton label="方位順時針" command="R" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowRight size={15} /></PadButton>
+            <span />
+            <PadButton label="仰角下降" command="D" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowDown size={15} /></PadButton>
+            <span />
+          </div>
+          <div className="mt-3 grid grid-cols-[1fr_1fr_auto] gap-2">
+            <input className={fieldClass} placeholder="Az 000" aria-label="前往方位角" data-testid="goto-azimuth" value={gotoAzimuth} disabled={!linked} onChange={(event) => setGotoAzimuth(event.target.value)} />
+            <input className={fieldClass} placeholder="El 000" aria-label="前往仰角" data-testid="goto-elevation" value={gotoElevation} disabled={!linked} onChange={(event) => setGotoElevation(event.target.value)} />
+            <button
+              type="button"
+              className={buttonClass}
+              data-testid="goto-submit"
+              disabled={!linked}
+              onClick={() => {
+                const parsed = parseGoto(gotoAzimuth, gotoElevation)
+                if (typeof parsed === 'string') {
+                  setGotoError(parsed)
+                  return
+                }
+                setGotoError(null)
+                onGoto(parsed.azimuthDeg, parsed.elevationDeg)
+              }}
+            >
+              執行 GoTo
+            </button>
+          </div>
+          {gotoError ? <p className="mt-2 text-xs text-radar-amber">{gotoError}</p> : null}
+          <button type="button" className={`${buttonClass} mt-2 w-full`} data-testid="park" disabled={!linked} onClick={onPark}>
+            歸零 000 / 000
+          </button>
+          <button
+            type="button"
+            data-testid="emergency-stop-side"
+            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-rose-600 px-3 py-2 text-xs font-bold text-white shadow-[0_0_18px_rgba(244,63,94,0.28)]"
+            onClick={onStop}
+          >
+            <OctagonX size={14} />
+            緊急停止
+          </button>
+        </section>
+
+        {satellite ? (
+          <details className="text-[11px] text-radar-dim">
+            <summary className="cursor-pointer text-slate-300">原始 TLE</summary>
+            <pre className="mt-2 overflow-auto font-mono text-[10px] leading-4 text-slate-300">{satellite.name}{'\n'}{satellite.line1}{'\n'}{satellite.line2}</pre>
+          </details>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
+function formatSigned(deg: number): string {
+  return `${deg >= 0 ? '+' : ''}${deg.toFixed(1)}`
+}
+
+function PadButton({
+  label,
+  command,
+  disabled,
+  onDown,
+  onUp,
+  children,
+}: {
+  label: string
+  command: 'U' | 'D' | 'L' | 'R'
+  disabled: boolean
+  onDown: (command: 'U' | 'D' | 'L' | 'R') => void
+  onUp: () => void
+  children: ReactNode
+}) {
+  const held = useRef(false)
+  const release = () => {
+    if (!held.current) return
+    held.current = false
+    onUp()
+  }
+  const press = (event: PointerEvent<HTMLButtonElement>) => {
+    if (disabled || held.current) return
+    event.preventDefault()
+    held.current = true
+    onDown(command)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // 指標已結束時仍要送出點動；放開與移出按鈕會送停止。
+    }
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`${label} ${command}`}
+      className={`${buttonClass} h-12 touch-none flex-col gap-0 px-0`}
+      disabled={disabled}
+      onPointerDown={press}
+      onPointerUp={release}
+      onPointerLeave={release}
+      onPointerCancel={release}
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      {children}
+      <span className="font-mono text-[9px]">{command}</span>
+    </button>
+  )
+}
