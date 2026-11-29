@@ -21,14 +21,14 @@ export function ObserverEditor({
   const siteKey = site ? `${site.latitudeDeg}|${site.longitudeDeg}|${site.altitudeM}` : 'empty'
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0 max-w-full">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-2 rounded-md border border-cyan-950 px-2.5 py-1.5 text-left hover:border-cyan-700"
+        className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-cyan-950 px-2 py-1 text-left hover:border-cyan-700 md:gap-2 md:px-2.5 md:py-1.5"
       >
-        <LocateFixed size={14} className={site ? 'text-radar-cyan' : 'text-radar-amber'} />
-        <span className="font-mono text-xs" data-testid="observer-coords">
+        <LocateFixed size={14} className={`shrink-0 ${site ? 'text-radar-cyan' : 'text-radar-amber'}`} />
+        <span className="min-w-0 font-mono text-[10px] leading-tight break-words md:text-xs md:whitespace-nowrap" data-testid="observer-coords">
           {site ? `${formatLat(site.latitudeDeg)}  ${formatLon(site.longitudeDeg)}  ${formatMeters(site.altitudeM)}` : '觀測站未設定'}
         </span>
       </button>
@@ -97,7 +97,7 @@ function ObserverForm({
         onClick={onClose}
       />
       <form
-            className="absolute top-full left-0 z-40 mt-2 w-80 rounded-lg border border-cyan-800 bg-[#0c1728] p-3 shadow-2xl"
+            className="z-40 rounded-lg border border-cyan-800 bg-[#0c1728] p-3 shadow-2xl max-md:fixed max-md:top-20 max-md:right-2 max-md:left-2 md:absolute md:top-full md:left-0 md:mt-2 md:w-80"
             onSubmit={(event) => {
               event.preventDefault()
               submit()

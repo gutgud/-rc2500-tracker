@@ -58,7 +58,7 @@ export function RightSidebar({
   const age = epoch ? formatTleAge(epoch, now) : null
 
   return (
-    <Panel title="遙測與控制" icon={<Crosshair size={14} className="text-radar-cyan" />} className="border-l border-cyan-950">
+    <Panel title="遙測與控制" icon={<Crosshair size={14} className="text-radar-cyan" />} className="border-cyan-950 md:border-l">
       <div className="space-y-4 px-3 py-3">
         <section>
           <h3 className="text-sm text-slate-100">{satellite?.name ?? '未選擇衛星'}</h3>
@@ -185,12 +185,12 @@ export function RightSidebar({
             <PadButton label="仰角下降" command="D" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowDown size={15} /></PadButton>
             <span />
           </div>
-          <div className="mt-3 grid grid-cols-[1fr_1fr_auto] gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_auto]">
             <input className={fieldClass} placeholder="Az 000" aria-label="前往方位角" data-testid="goto-azimuth" value={gotoAzimuth} disabled={!linked} onChange={(event) => setGotoAzimuth(event.target.value)} />
             <input className={fieldClass} placeholder="El 000" aria-label="前往仰角" data-testid="goto-elevation" value={gotoElevation} disabled={!linked} onChange={(event) => setGotoElevation(event.target.value)} />
             <button
               type="button"
-              className={buttonClass}
+              className={`${buttonClass} col-span-2 md:col-span-1`}
               data-testid="goto-submit"
               disabled={!linked}
               onClick={() => {

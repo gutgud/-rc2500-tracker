@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CenterStage } from './components/CenterStage.tsx'
 import { LeftSidebar } from './components/LeftSidebar.tsx'
+import { MobileTabBar, type MobileTab } from './components/MobileTabBar.tsx'
 import { RightSidebar } from './components/RightSidebar.tsx'
 import { SerialDrawer } from './components/SerialDrawer.tsx'
 import { TopBar } from './components/TopBar.tsx'
@@ -22,6 +23,7 @@ export default function App() {
   const live = useLiveLook(catalog.selected, observer.site, now)
   const passes = usePasses(catalog.selected, observer.site)
   const [consoleOpen, setConsoleOpen] = useState(false)
+  const [mobileTab, setMobileTab] = useState<MobileTab>('sky')
   const link = useRotatorLink()
   const linked = link.status === 'open' || link.status === 'simulator'
   const tracking = useAutoTrack({
@@ -63,7 +65,7 @@ export default function App() {
   }, [link.status])
 
   return (
-    <div className="dashboard flex h-dvh min-h-0 flex-col overflow-hidden text-radar-ink">
+    <div className="dashboard flex h-[100dvh] w-full min-h-0 flex-col overflow-hidden text-radar-ink">
       <TopBar
         now={now}
         site={observer.site}
@@ -73,27 +75,32 @@ export default function App() {
         onLocate={observer.locate}
         link={{ ...link, emergencyStop }}
       />
-      <div className="grid min-h-0 flex-1 grid-cols-[25%_45%_30%]">
-        <LeftSidebar
-          catalog={catalog}
-          passes={passes}
-          hasObserver={observer.site != null}
-          now={now}
-          selectedPassIndex={selectedPassIndex}
-          onSelectPass={(index) => setPickedPass({ identity: passIdentity, index })}
-        />
-        <CenterStage
-          satellite={catalog.selected}
-          observer={observer.site}
-          look={live.look}
-          error={live.error}
-          passTracks={tracks.passTracks}
-          groundTrack={tracks.ground}
-          selectedPassIndex={selectedPassIndex}
-          fitKey={fitKey}
-          rotator={link.position}
-        />
-        <RightSidebar
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[25%_45%_30%]">
+        <div className={mobilePaneClass(mobileTab === 'list')}>
+          <LeftSidebar
+            catalog={catalog}
+            passes={passes}
+            hasObserver={observer.site != null}
+            now={now}
+            selectedPassIndex={selectedPassIndex}
+            onSelectPass={(index) => setPickedPass({ identity: passIdentity, index })}
+          />
+        </div>
+        <div className={mobilePaneClass(mobileTab === 'sky')}>
+          <CenterStage
+            satellite={catalog.selected}
+            observer={observer.site}
+            look={live.look}
+            error={live.error}
+            passTracks={tracks.passTracks}
+            groundTrack={tracks.ground}
+            selectedPassIndex={selectedPassIndex}
+            fitKey={fitKey}
+            rotator={link.position}
+          />
+        </div>
+        <div className={mobilePaneClass(mobileTab === 'control')}>
+          <RightSidebar
           satellite={catalog.selected}
           look={live.look}
           epoch={live.epoch}
@@ -125,6 +132,7 @@ export default function App() {
           }}
           onStop={emergencyStop}
         />
+        </div>
       </div>
       <SerialDrawer
         open={consoleOpen}
@@ -136,6 +144,13 @@ export default function App() {
           link.send(command, ending)
         }}
       />
+      <MobileTabBar tab={mobileTab} onChange={setMobileTab} />
     </div>
   )
+}
+
+function mobilePaneClass(active: boolean): string {
+  return active
+    ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:block'
+    : 'hidden h-full min-h-0 min-w-0 overflow-hidden md:block'
 }

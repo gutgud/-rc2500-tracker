@@ -34,24 +34,25 @@ export function TopBar({
 }) {
   const connectDisabled = link.picking || (link.status !== 'open' && !link.serialSupported)
   return (
-    <header className="z-40 flex shrink-0 items-center gap-3 border-b border-cyan-950 bg-[#080e18]/95 px-3 py-2">
-      <div className="flex shrink-0 items-center gap-2 pr-2">
-        <Satellite size={18} className="text-radar-cyan" />
-        <div>
-          <div className="text-sm font-semibold tracking-wide text-slate-100">RC2500 衛星追蹤</div>
-          <div className="text-[10px] tracking-[0.14em] text-radar-dim uppercase">Phase 4 · 追蹤</div>
+    <header className="z-40 shrink-0 overflow-x-hidden border-b border-cyan-950 bg-[#080e18]/95">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 md:flex-nowrap md:gap-3 md:px-3 md:py-2">
+      <div className="flex min-w-0 items-center gap-2 md:shrink-0 md:pr-2">
+        <Satellite size={18} className="shrink-0 text-radar-cyan" />
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold tracking-wide text-slate-100">RC2500 衛星追蹤</div>
+          <div className="hidden text-[10px] tracking-[0.14em] text-radar-dim uppercase md:block">Phase 4 · 追蹤</div>
         </div>
       </div>
-      <div className="shrink-0 font-mono text-[11px] leading-4 text-radar-dim">
+      <div className="min-w-0 font-mono text-[10px] leading-tight text-radar-dim md:shrink-0 md:text-[11px] md:leading-4">
         <div>本地 {formatClock(now)}</div>
         <div>UTC {formatUtcClock(now)}</div>
       </div>
       <ObserverEditor site={site} error={error} locating={locating} onSave={onSave} onLocate={onLocate} />
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 md:ml-auto md:w-auto md:flex-nowrap md:gap-2">
         <span className="font-mono text-[10px] text-radar-dim" data-testid="link-status">
           {statusLabel(link.status)}
         </span>
-        <span className="text-[10px] text-radar-dim">瀏覽器直連 (Web Serial API)</span>
+        <span className="hidden text-[10px] text-radar-dim md:inline">瀏覽器直連 (Web Serial API)</span>
         <label className="flex items-center gap-1 text-[10px] text-radar-dim">
           bps
           <select
@@ -89,18 +90,20 @@ export function TopBar({
             disabled={link.picking}
             onChange={(event) => void link.setSimulator(event.target.checked)}
           />
-          模擬器模式 (Simulator)
+          <span className="md:hidden">模擬器</span>
+          <span className="hidden md:inline">模擬器模式 (Simulator)</span>
         </label>
         <button
           type="button"
           data-testid="emergency-stop"
           title="關閉自動追蹤並送出 S"
-          className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-bold tracking-wide text-white shadow-[0_0_18px_rgba(244,63,94,0.35)]"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-rose-600 px-2.5 py-1.5 text-xs font-bold tracking-wide text-white shadow-[0_0_18px_rgba(244,63,94,0.35)] md:px-3"
           onClick={() => link.emergencyStop()}
         >
           <OctagonX size={14} />
           緊急停止
         </button>
+      </div>
       </div>
     </header>
   )

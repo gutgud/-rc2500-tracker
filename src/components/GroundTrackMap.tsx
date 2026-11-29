@@ -39,7 +39,12 @@ export function GroundTrackMap({
     }).addTo(map)
     tracksRef.current = L.layerGroup().addTo(map)
     mapRef.current = map
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize()
+    })
+    resizeObserver.observe(container)
     return () => {
+      resizeObserver.disconnect()
       map.remove()
       mapRef.current = null
       tracksRef.current = null

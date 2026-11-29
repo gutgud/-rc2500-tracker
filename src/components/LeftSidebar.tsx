@@ -81,7 +81,7 @@ export function LeftSidebar({
   }
 
   return (
-    <aside ref={asideRef} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-cyan-950 bg-radar-panel/75">
+    <aside ref={asideRef} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-cyan-950 bg-radar-panel/75 md:border-r">
       <section className="flex min-h-0 flex-col overflow-hidden" style={{ flex: `0 0 ${split}%` }}>
         <header className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2">
           <h2 className="text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">衛星清單</h2>

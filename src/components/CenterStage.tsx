@@ -32,8 +32,8 @@ export function CenterStage({
   const passTrack = passTracks[selectedPassIndex] ?? []
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-col bg-[#08101b]/80">
-      <header className="flex shrink-0 items-center gap-2 border-b border-cyan-950 px-3 py-2">
+    <section className="flex h-full min-h-0 min-w-0 flex-col bg-[#08101b]/80">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-cyan-950 px-3 py-2">
         <h2 className="text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">主視覺</h2>
         {selectedPassIndex >= 0 ? (
           <span className="font-mono text-[10px] text-radar-dim">過境 #{selectedPassIndex + 1}</span>
@@ -66,9 +66,9 @@ export function CenterStage({
           />
         </div>
       </div>
-      <div className="shrink-0 border-t border-cyan-950 px-4 py-3">
+      <div className="shrink-0 border-t border-cyan-950 px-3 py-3 md:px-4">
         {look ? (
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2 md:gap-3">
             <Readout label="方位角 Az" value={formatAzimuth(look.azimuthDeg)} unit="°" testId="azimuth" tone="cyan" />
             <Readout
               label="仰角 El"
@@ -84,7 +84,7 @@ export function CenterStage({
             {empty}
           </p>
         )}
-        <p className="mt-2 text-[11px] text-radar-dim">
+        <p className="mt-2 text-[11px] leading-5 break-words text-radar-dim">
           {look
             ? `${look.visible ? '可見' : '地平線下，雷達圖不畫出地平線以下的位置'} · 高度 ${formatKm(look.altitudeKm)} km · 星下點 ${formatLat(look.latitudeDeg)} ${formatLon(look.longitudeDeg)}`
             : '方位角自真北順時針，仰角自地平線向上。'}
@@ -131,7 +131,7 @@ function Readout({
   return (
     <div>
       <div className="text-[10px] tracking-[0.14em] text-radar-dim uppercase">{label}</div>
-      <div className={`font-mono text-3xl tabular-nums ${color}`} data-testid={testId}>
+      <div className={`font-mono text-xl tabular-nums md:text-3xl ${color}`} data-testid={testId}>
         {value}
         <span className="ml-1 text-sm text-radar-dim">{unit}</span>
       </div>

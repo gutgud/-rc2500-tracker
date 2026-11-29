@@ -29,10 +29,10 @@ export function SerialDrawer({
 
   return (
     <section className="shrink-0 border-t border-cyan-950 bg-[#070d16]">
-      <button type="button" className="flex h-9 w-full items-center gap-2 px-3 text-left" onClick={onToggle} aria-expanded={open}>
-        <Terminal size={14} className="text-radar-cyan" />
-        <span className="text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">GS-232B Serial Console</span>
-        <span className="font-mono text-[10px] text-radar-dim">{baudRate} 8N1</span>
+      <button type="button" className="flex h-9 w-full min-w-0 items-center gap-2 px-3 text-left" onClick={onToggle} aria-expanded={open}>
+        <Terminal size={14} className="shrink-0 text-radar-cyan" />
+        <span className="min-w-0 truncate text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">GS-232B Serial Console</span>
+        <span className="shrink-0 font-mono text-[10px] text-radar-dim">{baudRate} 8N1</span>
         <span className="ml-auto flex items-center gap-1 text-[11px] text-radar-dim">
           {open ? '收合' : '展開'}
           {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
@@ -54,7 +54,7 @@ export function SerialDrawer({
             )}
           </div>
           <form
-            className="mt-2 flex gap-2"
+            className="mt-2 flex flex-wrap gap-2"
             onSubmit={(event) => {
               event.preventDefault()
               onSend(command, ending)
@@ -62,7 +62,7 @@ export function SerialDrawer({
             }}
           >
             <input
-              className={fieldClass}
+              className={`${fieldClass} min-w-0 flex-1 basis-full sm:basis-auto`}
               value={command}
               placeholder="C2 或 W180 045，結尾依換行符選項附加"
               aria-label="手動串口指令"
