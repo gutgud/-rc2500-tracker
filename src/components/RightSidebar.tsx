@@ -21,6 +21,7 @@ export function RightSidebar({
   rotator,
   controlMode,
   manualPanel,
+  phonePanel,
   linked,
   autoTrack,
   onAutoTrack,
@@ -48,6 +49,7 @@ export function RightSidebar({
   rotator: { azimuthDeg: number; elevationDeg: number } | null
   controlMode: ControlMode
   manualPanel: ReactNode
+  phonePanel: ReactNode
   linked: boolean
   autoTrack: boolean
   onAutoTrack: (enabled: boolean) => void
@@ -99,7 +101,7 @@ export function RightSidebar({
                 <td data-testid="target-el">{look ? formatElevation(look.elevationDeg) : '—'}</td>
               </tr>
               <tr className="text-radar-label tabular-nums">
-                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">{controlMode === 'manual' ? '天線' : '雲台'}</th>
+                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">{aimRowLabel(controlMode)}</th>
                 <td data-testid="rotator-az">{rotator ? formatAzimuth(rotator.azimuthDeg) : '—'}</td>
                 <td data-testid="rotator-el">{rotator ? formatElevation(rotator.elevationDeg) : '—'}</td>
               </tr>
@@ -120,15 +122,17 @@ export function RightSidebar({
               <dd className="font-mono text-radar-ink tabular-nums">{look ? `${formatKm(look.altitudeKm)} km` : '—'}</dd>
             </div>
           </dl>
-          {controlMode === 'manual' ? null : (
+          {controlMode === 'rotator' || controlMode === 'simulator' ? (
             <p className="mt-2 text-[10px] leading-4 text-radar-dim">連線後每 {pollIntervalMs} ms 送出 C2。仰角低於 0° 時不會送出追蹤指令。</p>
-          )}
+          ) : null}
         </section>
 
         <DopplerPanel satellite={satellite} observer={observer} effectiveTime={now} />
 
         {controlMode === 'manual' ? (
           manualPanel
+        ) : controlMode === 'phone' ? (
+          phonePanel
         ) : (
         <>
         <section className={`space-y-2 rounded-md border p-3 ${autoTrack ? 'border-radar-green-line bg-radar-green-soft' : 'border-radar-line bg-radar-surface/40'}`}>
@@ -323,6 +327,12 @@ function localInputMs(value: string): number | null {
   if (!value) return null
   const ms = new Date(value).getTime()
   return Number.isFinite(ms) ? ms : null
+}
+
+function aimRowLabel(mode: ControlMode): string {
+  if (mode === 'manual') return '天線'
+  if (mode === 'phone') return '手機'
+  return '雲台'
 }
 
 function formatSigned(deg: number): string {

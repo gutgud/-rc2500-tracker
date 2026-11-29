@@ -1,6 +1,7 @@
 import { Moon, OctagonX, Plug, Satellite, Sun, Unplug } from 'lucide-react'
 import { CONTROL_MODE_OPTIONS, type ControlMode } from '../controlMode.ts'
 import { BAUD_RATES, type BaudRate } from '../hardware/portOptions.ts'
+import type { PhoneSensorStatus } from '../hooks/usePhoneOrientation.ts'
 import type { LinkStatus } from '../hooks/useRotatorLink.ts'
 import { formatClock, formatUtcClock } from '../lib/format.ts'
 import type { ObserverSite } from '../types/tracking.ts'
@@ -19,6 +20,7 @@ export function TopBar({
   controlMode,
   onControlMode,
   sensorConnected,
+  phoneStatus,
 }: {
   now: Date
   site: ObserverSite | null
@@ -39,6 +41,7 @@ export function TopBar({
   controlMode: ControlMode
   onControlMode: (mode: ControlMode) => void
   sensorConnected: boolean
+  phoneStatus: PhoneSensorStatus
 }) {
   const connectDisabled = link.picking || (link.status !== 'open' && !link.serialSupported)
   const { theme, toggle } = useTheme()
@@ -59,8 +62,8 @@ export function TopBar({
       </div>
       <ObserverEditor site={site} error={error} locating={locating} onSave={onSave} onLocate={onLocate} />
       <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 md:ml-auto md:w-auto md:flex-nowrap md:gap-2">
-        <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected)}`} data-testid="link-status">
-          {statusLabel(controlMode, link.status, sensorConnected)}
+        <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected, phoneStatus)}`} data-testid="link-status">
+          {statusLabel(controlMode, link.status, sensorConnected, phoneStatus)}
         </span>
         {controlMode === 'rotator' ? <span className="hidden text-[10px] text-radar-dim md:inline">瀏覽器直連 (Web Serial API)</span> : null}
         {controlMode === 'rotator' ? (
@@ -100,7 +103,7 @@ export function TopBar({
           <select
             aria-label="控制模式"
             data-testid="control-mode"
-            className="max-w-full min-h-9 rounded-md border border-radar-edge bg-radar-surface px-2 py-1.5 text-xs font-semibold text-radar-ink"
+            className="max-w-[46vw] min-h-9 rounded-md border border-radar-edge bg-radar-surface px-2 py-1.5 text-xs font-semibold text-radar-ink md:max-w-none"
             value={controlMode}
             disabled={link.picking}
             onChange={(event) => onControlMode(event.target.value as ControlMode)}
@@ -140,16 +143,18 @@ export function TopBar({
   )
 }
 
-function statusLabel(mode: ControlMode, status: LinkStatus, sensorConnected: boolean): string {
+function statusLabel(mode: ControlMode, status: LinkStatus, sensorConnected: boolean, phoneStatus: PhoneSensorStatus): string {
   if (mode === 'simulator') return '模擬中'
   if (mode === 'manual') return sensorConnected ? '感測器已連線' : '手動'
+  if (mode === 'phone') return phoneStatus === 'running' ? '手機感測中' : phoneStatus === 'denied' ? '權限被拒' : '手機'
   if (status === 'open') return '已連線'
   return '未連線'
 }
 
-function statusClass(mode: ControlMode, status: LinkStatus, sensorConnected: boolean): string {
+function statusClass(mode: ControlMode, status: LinkStatus, sensorConnected: boolean, phoneStatus: PhoneSensorStatus): string {
   if (mode === 'simulator') return 'text-radar-amber'
   if (mode === 'manual') return sensorConnected ? 'text-radar-green' : 'text-radar-label'
+  if (mode === 'phone') return phoneStatus === 'running' ? 'text-radar-green' : phoneStatus === 'denied' ? 'text-radar-red' : 'text-radar-label'
   if (status === 'open') return 'text-radar-green'
   return 'text-radar-red'
 }

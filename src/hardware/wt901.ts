@@ -19,7 +19,7 @@ export interface Wt901Calibration {
 
 export const DEFAULT_WT901_CALIBRATION: Wt901Calibration = {
   azimuthAxis: 'yaw',
-  elevationAxis: 'pitch',
+  elevationAxis: 'roll',
   azimuthSign: 1,
   elevationSign: 1,
   azimuthZeroDeg: 0,

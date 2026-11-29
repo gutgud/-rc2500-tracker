@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ControlMode } from './controlMode.ts'
 import { CenterStage } from './components/CenterStage.tsx'
+import { PhoneSensorPanel } from './components/PhoneSensorPanel.tsx'
 import { Wt901Panel } from './components/Wt901Panel.tsx'
 import { LeftSidebar } from './components/LeftSidebar.tsx'
 import { MobileTabBar, type MobileTab } from './components/MobileTabBar.tsx'
@@ -15,6 +16,7 @@ import { usePasses } from './hooks/usePasses.ts'
 import { useAutoTrack } from './hooks/useAutoTrack.ts'
 import { useRotatorLink } from './hooks/useRotatorLink.ts'
 import { useVirtualClock } from './hooks/useVirtualClock.ts'
+import { usePhoneOrientation } from './hooks/usePhoneOrientation.ts'
 import { useWt901 } from './hooks/useWt901.ts'
 import { preferredPassIndex } from './lib/passSelect.ts'
 import { buildFallbackTrack, buildPassTracks } from './lib/track.ts'
@@ -25,6 +27,7 @@ export default function App() {
   const catalog = useCatalog()
   const link = useRotatorLink()
   const sensor = useWt901()
+  const phone = usePhoneOrientation()
   const [controlMode, setControlMode] = useState<ControlMode>('rotator')
   const noteRef = useRef(link.note)
   useEffect(() => {
@@ -52,13 +55,14 @@ export default function App() {
   const changeControlMode = (next: ControlMode) => {
     if (next === controlMode) return
     tracking.disarm()
+    if (controlMode === 'phone') phone.stop()
     if (link.status === 'open' || link.status === 'simulator') link.emergencyStop()
     if (next === 'simulator') void link.setSimulator(true)
     else if (link.status === 'simulator') void link.setSimulator(false)
     setControlMode(next)
   }
-  const aim = controlMode === 'manual' ? sensor.pose : link.position
-  const aimLabel = controlMode === 'manual' ? '天線指向' : '雲台'
+  const aim = controlMode === 'phone' ? (phone.status === 'running' ? phone.pose : null) : controlMode === 'manual' ? sensor.pose : link.position
+  const aimLabel = controlMode === 'phone' ? '手機指向' : controlMode === 'manual' ? '天線指向' : '雲台'
   const [pickedPass, setPickedPass] = useState<{ identity: string; index: number } | null>(null)
   const passIdentity = `${catalog.selected?.noradId ?? ''}|${passes.passes.map((pass) => pass.maxElevationTime.getTime()).join(',')}`
   const selectedPassIndex =
@@ -129,6 +133,7 @@ export default function App() {
         controlMode={controlMode}
         onControlMode={changeControlMode}
         sensorConnected={sensor.status === 'open'}
+        phoneStatus={phone.status}
       />
       {renderRehearsalBar() ? <div className="shrink-0 md:hidden">{renderRehearsalBar()}</div> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[25%_45%_30%]">
@@ -174,6 +179,27 @@ export default function App() {
           onStartRehearsal={(startMs, endMs) => startRehearsal(startMs, endMs, null)}
           rotator={aim}
           controlMode={controlMode}
+          phonePanel={
+            <PhoneSensorPanel
+              status={phone.status}
+              message={phone.message}
+              mount={phone.mount}
+              pose={phone.pose}
+              accuracyDeg={phone.accuracyDeg}
+              azimuthTrimDeg={phone.calibration.azimuthTrimDeg}
+              elevationTrimDeg={phone.calibration.elevationTrimDeg}
+              canZero={phone.pose != null}
+              look={live.look}
+              onListen={phone.listen}
+              onDenied={phone.deny}
+              onStop={phone.stop}
+              onMount={phone.setMount}
+              onZeroAzimuth={phone.zeroAzimuth}
+              onZeroElevation={phone.zeroElevation}
+              onTrim={phone.setTrim}
+              onClear={phone.clearCalibration}
+            />
+          }
           manualPanel={
             <Wt901Panel
               supported={sensor.supported}
@@ -218,7 +244,7 @@ export default function App() {
         />
         </div>
       </div>
-      {controlMode === 'manual' ? null : (
+      {controlMode === 'rotator' || controlMode === 'simulator' ? (
       <SerialDrawer
         open={consoleOpen}
         onToggle={() => setConsoleOpen((open) => !open)}
@@ -229,7 +255,7 @@ export default function App() {
           link.send(command, ending)
         }}
       />
-      )}
+      ) : null}
       <MobileTabBar tab={mobileTab} onChange={setMobileTab} />
     </div>
   )

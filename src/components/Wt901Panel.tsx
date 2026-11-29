@@ -78,7 +78,13 @@ export function Wt901Panel({
         <summary className="cursor-pointer px-2 py-2 text-[11px] font-medium text-radar-ink">軸向與水平／正北歸零校準</summary>
         <div className="space-y-2 px-2 pb-2">
           <AxisField label="方位軸" value={calibration.azimuthAxis} testId="wt901-az-axis" onChange={(azimuthAxis) => onCalibration({ azimuthAxis })} />
-          <AxisField label="仰角軸" value={calibration.elevationAxis} testId="wt901-el-axis" onChange={(elevationAxis) => onCalibration({ elevationAxis })} />
+          <AxisField
+            label="仰角軸"
+            value={calibration.elevationAxis}
+            testId="wt901-el-axis"
+            options={ELEVATION_AXES}
+            onChange={(elevationAxis) => onCalibration({ elevationAxis })}
+          />
           <label className="flex items-center gap-2 text-[11px] text-radar-label">
             <input type="checkbox" className="accent-radar-on" checked={calibration.azimuthSign === -1} onChange={(event) => onCalibration({ azimuthSign: event.target.checked ? -1 : 1 })} />
             方位反向
@@ -118,24 +124,40 @@ function Reading({ label, value, testId }: { label: string; value: string; testI
   )
 }
 
+const AZIMUTH_AXES: { value: Wt901Axis; label: string }[] = [
+  { value: 'yaw', label: '航向角' },
+  { value: 'pitch', label: '俯仰角' },
+  { value: 'roll', label: '橫滾角' },
+]
+
+const ELEVATION_AXES: { value: Wt901Axis; label: string }[] = [
+  { value: 'roll', label: '橫滾角 (Roll / X軸，預設)' },
+  { value: 'pitch', label: '俯仰角' },
+  { value: 'yaw', label: '航向角' },
+]
+
 function AxisField({
   label,
   value,
   testId,
+  options = AZIMUTH_AXES,
   onChange,
 }: {
   label: string
   value: Wt901Axis
   testId: string
+  options?: { value: Wt901Axis; label: string }[]
   onChange: (axis: Wt901Axis) => void
 }) {
   return (
     <label className="block text-[11px] text-radar-dim">
       {label}
       <select className={`${fieldClass} mt-1`} data-testid={testId} value={value} onChange={(event) => onChange(event.target.value as Wt901Axis)}>
-        <option value="yaw">航向角</option>
-        <option value="pitch">俯仰角</option>
-        <option value="roll">橫滾角</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
       </select>
     </label>
   )

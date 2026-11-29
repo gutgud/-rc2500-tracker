@@ -165,7 +165,7 @@ function readCalibration(): Wt901Calibration {
     const parsed = JSON.parse(raw) as Partial<Wt901Calibration>
     return {
       azimuthAxis: parsed.azimuthAxis === 'pitch' || parsed.azimuthAxis === 'roll' ? parsed.azimuthAxis : 'yaw',
-      elevationAxis: parsed.elevationAxis === 'yaw' || parsed.elevationAxis === 'roll' ? parsed.elevationAxis : 'pitch',
+      elevationAxis: parsed.elevationAxis === 'yaw' || parsed.elevationAxis === 'pitch' || parsed.elevationAxis === 'roll' ? parsed.elevationAxis : 'roll',
       azimuthSign: parsed.azimuthSign === -1 ? -1 : 1,
       elevationSign: parsed.elevationSign === -1 ? -1 : 1,
       azimuthZeroDeg: numberOrZero(parsed.azimuthZeroDeg),
