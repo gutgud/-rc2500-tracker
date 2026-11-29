@@ -1,9 +1,12 @@
-import { OctagonX, Plug, Satellite, Unplug } from 'lucide-react'
+import { Moon, OctagonX, Plug, Satellite, Sun, Unplug } from 'lucide-react'
+import { CONTROL_MODE_OPTIONS, type ControlMode } from '../controlMode.ts'
 import { BAUD_RATES, type BaudRate } from '../hardware/portOptions.ts'
 import type { LinkStatus } from '../hooks/useRotatorLink.ts'
 import { formatClock, formatUtcClock } from '../lib/format.ts'
 import type { ObserverSite } from '../types/tracking.ts'
 import { ObserverEditor } from './ObserverEditor.tsx'
+import { useTheme } from '../hooks/useTheme.ts'
+import { buttonPrimaryClass } from './ui.ts'
 
 export function TopBar({
   now,
@@ -13,6 +16,9 @@ export function TopBar({
   onSave,
   onLocate,
   link,
+  controlMode,
+  onControlMode,
+  sensorConnected,
 }: {
   now: Date
   site: ObserverSite | null
@@ -28,18 +34,22 @@ export function TopBar({
     setBaudRate: (baudRate: number) => void
     connect: () => void
     disconnect: () => void
-    setSimulator: (enabled: boolean) => void
     emergencyStop: () => void
   }
+  controlMode: ControlMode
+  onControlMode: (mode: ControlMode) => void
+  sensorConnected: boolean
 }) {
   const connectDisabled = link.picking || (link.status !== 'open' && !link.serialSupported)
+  const { theme, toggle } = useTheme()
+  const toDaylight = theme === 'dark'
   return (
-    <header className="z-40 shrink-0 overflow-x-hidden border-b border-cyan-950 bg-[#080e18]/95">
+    <header className="z-40 shrink-0 overflow-x-hidden border-b border-radar-line bg-radar-panel">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 md:flex-nowrap md:gap-3 md:px-3 md:py-2">
       <div className="flex min-w-0 items-center gap-2 md:shrink-0 md:pr-2">
-        <Satellite size={18} className="shrink-0 text-radar-cyan" />
+        <Satellite size={18} className="shrink-0 text-radar-label" />
         <div className="min-w-0">
-          <div className="truncate text-sm font-semibold tracking-wide text-slate-100">RC2500 衛星追蹤</div>
+          <div className="truncate text-sm font-semibold tracking-wide text-radar-ink">RC2500 衛星追蹤</div>
           <div className="hidden text-[10px] tracking-[0.14em] text-radar-dim uppercase md:block">Phase 4 · 追蹤</div>
         </div>
       </div>
@@ -49,16 +59,18 @@ export function TopBar({
       </div>
       <ObserverEditor site={site} error={error} locating={locating} onSave={onSave} onLocate={onLocate} />
       <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 md:ml-auto md:w-auto md:flex-nowrap md:gap-2">
-        <span className="font-mono text-[10px] text-radar-dim" data-testid="link-status">
-          {statusLabel(link.status)}
+        <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected)}`} data-testid="link-status">
+          {statusLabel(controlMode, link.status, sensorConnected)}
         </span>
-        <span className="hidden text-[10px] text-radar-dim md:inline">瀏覽器直連 (Web Serial API)</span>
+        {controlMode === 'rotator' ? <span className="hidden text-[10px] text-radar-dim md:inline">瀏覽器直連 (Web Serial API)</span> : null}
+        {controlMode === 'rotator' ? (
+        <>
         <label className="flex items-center gap-1 text-[10px] text-radar-dim">
           bps
           <select
             aria-label="波特率"
             data-testid="baud-rate"
-            className="rounded-md border border-cyan-900 bg-[#07101c] px-1.5 py-1.5 font-mono text-[11px] text-slate-100 disabled:text-slate-500"
+            className="rounded-md border border-radar-line bg-radar-surface px-1.5 py-1.5 font-mono text-[11px] text-radar-ink tabular-nums disabled:text-radar-mute"
             value={link.baudRate}
             disabled={link.status === 'open' || link.picking}
             onChange={(event) => link.setBaudRate(Number(event.target.value))}
@@ -75,29 +87,48 @@ export function TopBar({
           data-testid="connect-serial"
           disabled={connectDisabled}
           title={link.serialSupported ? '瀏覽器直連 (Web Serial API)' : '需要 Chrome 或 Edge 的 Web Serial'}
-          className="inline-flex items-center gap-1.5 rounded-md border border-cyan-800 px-2.5 py-1.5 text-xs text-cyan-50 disabled:cursor-not-allowed disabled:text-slate-500"
+          className={buttonPrimaryClass}
           onClick={() => (link.status === 'open' ? link.disconnect() : link.connect())}
         >
           {link.status === 'open' ? <Unplug size={14} /> : <Plug size={14} />}
           {link.picking ? '選擇串口…' : link.status === 'open' ? '斷開串口' : '連接串口'}
         </button>
-        <label className="inline-flex items-center gap-2 rounded-md border border-cyan-900 px-2.5 py-1.5 text-xs text-slate-200">
-          <input
-            type="checkbox"
-            className="accent-cyan-400"
-            data-testid="simulator-toggle"
-            checked={link.status === 'simulator'}
+        </>
+        ) : null}
+        <label className="flex min-h-9 items-center gap-1 text-[10px] text-radar-dim">
+          <span className="sr-only">控制模式</span>
+          <select
+            aria-label="控制模式"
+            data-testid="control-mode"
+            className="max-w-full min-h-9 rounded-md border border-radar-edge bg-radar-surface px-2 py-1.5 text-xs font-semibold text-radar-ink"
+            value={controlMode}
             disabled={link.picking}
-            onChange={(event) => void link.setSimulator(event.target.checked)}
-          />
-          <span className="md:hidden">模擬器</span>
-          <span className="hidden md:inline">模擬器模式 (Simulator)</span>
+            onChange={(event) => onControlMode(event.target.value as ControlMode)}
+          >
+            {CONTROL_MODE_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
         </label>
+        <button
+          type="button"
+          data-testid="theme-toggle"
+          aria-pressed={theme === 'light'}
+          aria-label={toDaylight ? '切換為日間模式' : '切換為夜間模式'}
+          title={toDaylight ? '日間模式' : '夜間模式'}
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-radar-edge bg-radar-surface px-2.5 py-1.5 text-xs font-semibold text-radar-ink hover:bg-radar-hover"
+          onClick={toggle}
+        >
+          {toDaylight ? <Sun size={15} /> : <Moon size={15} />}
+          {toDaylight ? '日間' : '夜間'}
+        </button>
         <button
           type="button"
           data-testid="emergency-stop"
           title="關閉自動追蹤並送出 S"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-rose-600 px-2.5 py-1.5 text-xs font-bold tracking-wide text-white shadow-[0_0_18px_rgba(244,63,94,0.35)] md:px-3"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-radar-red px-2.5 py-1.5 text-xs font-bold tracking-wide text-white md:px-3"
           onClick={() => link.emergencyStop()}
         >
           <OctagonX size={14} />
@@ -109,8 +140,16 @@ export function TopBar({
   )
 }
 
-function statusLabel(status: LinkStatus): string {
+function statusLabel(mode: ControlMode, status: LinkStatus, sensorConnected: boolean): string {
+  if (mode === 'simulator') return '模擬中'
+  if (mode === 'manual') return sensorConnected ? '感測器已連線' : '手動'
   if (status === 'open') return '已連線'
-  if (status === 'simulator') return '模擬中'
   return '未連線'
+}
+
+function statusClass(mode: ControlMode, status: LinkStatus, sensorConnected: boolean): string {
+  if (mode === 'simulator') return 'text-radar-amber'
+  if (mode === 'manual') return sensorConnected ? 'text-radar-green' : 'text-radar-label'
+  if (status === 'open') return 'text-radar-green'
+  return 'text-radar-red'
 }

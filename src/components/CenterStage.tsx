@@ -12,10 +12,11 @@ export function CenterStage({
   look,
   error,
   passTracks = [],
-  groundTrack = [],
+  fallbackTrack = [],
   selectedPassIndex,
   fitKey,
   rotator,
+  aimLabel = '雲台',
   banner,
 }: {
   satellite: Satellite | null
@@ -23,25 +24,27 @@ export function CenterStage({
   look: LookSample | null
   error: string | null
   passTracks?: LookSample[][]
-  groundTrack?: LookSample[]
+  fallbackTrack?: LookSample[]
   selectedPassIndex: number
   fitKey: string
   rotator: { azimuthDeg: number; elevationDeg: number } | null
+  aimLabel?: string
   banner?: ReactNode
 }) {
   const [view, setView] = useState<StageView>('polar')
   const empty = emptyMessage(satellite, observer != null, error)
-  const passTrack = passTracks[selectedPassIndex] ?? []
+  const passTrack = selectedPassIndex >= 0 ? (passTracks[selectedPassIndex] ?? []) : []
+  const mapTrack = passTrack.length > 0 ? passTrack : fallbackTrack
 
   return (
-    <section className="flex h-full min-h-0 min-w-0 flex-col bg-[#08101b]/80">
+    <section className="flex h-full min-h-0 min-w-0 flex-col bg-radar-bg">
       {banner ? <div className="hidden md:contents">{banner}</div> : null}
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-cyan-950 px-3 py-2">
-        <h2 className="text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">主視覺</h2>
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-radar-line px-3 py-2">
+        <h2 className="text-[11px] font-semibold tracking-[0.16em] text-radar-dim uppercase">主視覺</h2>
         {selectedPassIndex >= 0 ? (
           <span className="font-mono text-[10px] text-radar-dim">過境 #{selectedPassIndex + 1}</span>
         ) : null}
-        <div className="ml-auto flex rounded-md border border-cyan-950 p-0.5">
+        <div className="ml-auto flex rounded-md border border-radar-line bg-radar-surface p-0.5">
           <ViewTab active={view === 'polar'} onClick={() => setView('polar')}>
             極座標雷達
           </ViewTab>
@@ -53,7 +56,7 @@ export function CenterStage({
       <div className="relative min-h-0 flex-1">
         <div className={view === 'polar' ? 'absolute inset-0' : 'hidden'}>
           {satellite && observer ? (
-            <PolarSkyPlot live={look} passTracks={passTracks} selectedIndex={selectedPassIndex} rotator={rotator} />
+            <PolarSkyPlot live={look} passTrack={passTrack} rotator={rotator} aimLabel={aimLabel} />
           ) : (
             <p className="p-6 text-sm text-radar-amber">{empty}</p>
           )}
@@ -62,17 +65,16 @@ export function CenterStage({
           <GroundTrackMap
             observer={observer}
             live={look}
-            groundTrack={groundTrack}
-            passTrack={passTrack}
+            passTrack={mapTrack}
             active={view === 'ground'}
             fitKey={fitKey}
           />
         </div>
       </div>
-      <div className="shrink-0 border-t border-cyan-950 px-3 py-3 md:px-4">
+      <div className="shrink-0 border-t border-radar-line px-3 py-3 md:px-4">
         {look ? (
           <div className="grid grid-cols-3 gap-2 md:gap-3">
-            <Readout label="方位角 Az" value={formatAzimuth(look.azimuthDeg)} unit="°" testId="azimuth" tone="cyan" />
+            <Readout label="方位角 Az" value={formatAzimuth(look.azimuthDeg)} unit="°" testId="azimuth" tone="value" />
             <Readout
               label="仰角 El"
               value={formatElevation(look.elevationDeg)}
@@ -80,7 +82,7 @@ export function CenterStage({
               testId="elevation"
               tone={look.visible ? 'green' : 'amber'}
             />
-            <Readout label="斜距" value={formatKm(look.rangeKm)} unit="km" testId="range-km" tone="cyan" />
+            <Readout label="斜距" value={formatKm(look.rangeKm)} unit="km" testId="range-km" tone="value" />
           </div>
         ) : (
           <p className="text-sm text-radar-amber" data-testid="engine-empty">
@@ -88,9 +90,16 @@ export function CenterStage({
           </p>
         )}
         <p className="mt-2 text-[11px] leading-5 break-words text-radar-dim">
-          {look
-            ? `${look.visible ? '可見' : '地平線下，雷達圖不畫出地平線以下的位置'} · 高度 ${formatKm(look.altitudeKm)} km · 星下點 ${formatLat(look.latitudeDeg)} ${formatLon(look.longitudeDeg)}`
-            : '方位角自真北順時針，仰角自地平線向上。'}
+          {look ? (
+            <>
+              <span className={look.visible ? 'text-radar-green' : 'warn-chip text-radar-amber'}>
+                {look.visible ? '可見' : '地平線下，雷達圖不畫出地平線以下的位置'}
+              </span>
+              {` · 高度 ${formatKm(look.altitudeKm)} km · 星下點 ${formatLat(look.latitudeDeg)} ${formatLon(look.longitudeDeg)}`}
+            </>
+          ) : (
+            '方位角自真北順時針，仰角自地平線向上。'
+          )}
         </p>
       </div>
     </section>
@@ -110,7 +119,7 @@ function ViewTab({ active, onClick, children }: { active: boolean; onClick: () =
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`rounded px-2.5 py-1 text-[11px] ${active ? 'bg-cyan-900/70 text-cyan-50' : 'text-radar-dim hover:text-slate-200'}`}
+      className={`rounded px-2.5 py-1 text-[11px] ${active ? 'bg-radar-on font-semibold text-radar-on-ink' : 'text-radar-dim hover:text-radar-ink'}`}
     >
       {children}
     </button>
@@ -128,13 +137,13 @@ function Readout({
   value: string
   unit: string
   testId: string
-  tone: 'cyan' | 'green' | 'amber'
+  tone: 'value' | 'green' | 'amber'
 }) {
-  const color = tone === 'green' ? 'text-radar-green' : tone === 'amber' ? 'text-radar-amber' : 'text-radar-cyan'
+  const color = tone === 'green' ? 'text-radar-green' : tone === 'amber' ? 'text-radar-amber' : 'text-radar-ink'
   return (
     <div>
       <div className="text-[10px] tracking-[0.14em] text-radar-dim uppercase">{label}</div>
-      <div className={`font-mono text-xl tabular-nums md:text-3xl ${color}`} data-testid={testId}>
+      <div className={`metric font-mono text-xl tabular-nums md:text-3xl ${color}`} data-testid={testId}>
         {value}
         <span className="ml-1 text-sm text-radar-dim">{unit}</span>
       </div>

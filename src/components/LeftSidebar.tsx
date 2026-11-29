@@ -4,7 +4,7 @@ import type { useCatalog } from '../hooks/useCatalog.ts'
 import type { usePasses } from '../hooks/usePasses.ts'
 import { MORE_CATALOGS, PRIMARY_CATALOGS, type CatalogGroup } from '../lib/celestrak.ts'
 import { PassList } from './PassList.tsx'
-import { buttonClass, fieldClass } from './ui.ts'
+import { buttonClass, buttonOnClass, fieldClass } from './ui.ts'
 
 const LIST_PAGE = 80
 const SEARCH_DEBOUNCE_MS = 150
@@ -54,14 +54,12 @@ function CatalogButton({
   compact?: boolean
 }) {
   const loading = catalog.loadingGroup === group.id
+  const active = catalog.loadedGroupId === group.id
+  const tone = active ? buttonOnClass : buttonClass
   return (
     <button
       type="button"
-      className={
-        compact
-          ? `${buttonClass} min-w-0 gap-0.5 px-1 py-1 text-[10px] leading-tight`
-          : buttonClass
-      }
+      className={compact ? `${tone} min-w-0 gap-0.5 px-1 py-1 text-[10px] leading-tight` : tone}
       data-testid={`catalog-${group.id}`}
       title={group.id === 'last-30-days' ? '近 30 日新發射' : group.label}
       disabled={catalog.loadingGroup !== null}
@@ -141,16 +139,16 @@ export function LeftSidebar({
   }
 
   return (
-    <aside ref={asideRef} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-cyan-950 bg-radar-panel/75 md:border-r">
+    <aside ref={asideRef} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-radar-line bg-radar-panel md:border-r">
       <section className="flex min-h-0 flex-col overflow-hidden" style={{ flex: `0 0 ${split}%` }}>
         <header className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2">
-          <h2 className="text-[11px] font-semibold tracking-[0.16em] text-cyan-200/80 uppercase">衛星清單</h2>
+          <h2 className="text-[11px] font-semibold tracking-[0.16em] text-radar-dim uppercase">衛星清單</h2>
           <span className="font-mono text-[10px] text-radar-dim" data-testid="satellite-count">
             {visible.length}/{catalog.satellites.length}
           </span>
           <button
             type="button"
-            className="ml-auto inline-flex items-center gap-1 rounded border border-cyan-900 px-1.5 py-0.5 text-[10px] text-cyan-100 hover:border-cyan-400 disabled:cursor-not-allowed disabled:border-cyan-950 disabled:text-slate-600"
+            className="ml-auto inline-flex items-center gap-1 rounded border border-radar-edge bg-radar-surface px-1.5 py-0.5 text-[10px] text-radar-label hover:bg-radar-hover disabled:cursor-not-allowed disabled:border-radar-line disabled:bg-transparent disabled:text-radar-mute"
             aria-label="清除線上清單"
             disabled={!hasOnline}
             onClick={catalog.clearOnline}
@@ -190,7 +188,7 @@ export function LeftSidebar({
           </p>
           <button
             type="button"
-            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-cyan-200 hover:text-cyan-50 disabled:cursor-not-allowed disabled:text-slate-600"
+            className="inline-flex size-4 shrink-0 items-center justify-center rounded text-radar-label hover:text-radar-ink disabled:cursor-not-allowed disabled:text-radar-mute"
             aria-label="強制更新"
             title="略過快取，向 CelesTrak 重新下載"
             data-testid="catalog-force-refresh"
@@ -212,17 +210,17 @@ export function LeftSidebar({
                 return (
                   <li
                     key={sat.noradId}
-                    className={`flex items-stretch rounded-md border ${selected ? 'border-cyan-500/70 bg-cyan-950/40' : 'border-transparent hover:bg-white/5'}`}
+                    className={`flex items-stretch rounded-md border ${selected ? 'border-transparent bg-radar-on' : 'border-transparent hover:bg-radar-hover'}`}
                   >
                     <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={() => catalog.select(sat.noradId)}>
-                      <span className="block text-xs leading-4 break-words text-slate-100">{sat.name}</span>
-                      <span className="block font-mono text-[10px] leading-4 break-all text-radar-dim">
+                      <span className={`block text-xs leading-4 break-words ${selected ? 'font-semibold text-radar-on-ink' : 'text-radar-ink'}`}>{sat.name}</span>
+                      <span className={`block font-mono text-[10px] leading-4 break-all tabular-nums ${selected ? 'text-radar-on-dim' : 'text-radar-dim'}`}>
                         {sat.noradId} · {sourceLabel[sat.source]}
                       </span>
                     </button>
                     <button
                       type="button"
-                      className="shrink-0 px-2 text-sm text-slate-500 hover:text-radar-red"
+                      className={`shrink-0 px-2 text-sm hover:text-radar-red ${selected ? 'text-radar-on-dim' : 'text-radar-mute'}`}
                       aria-label={`移除 ${sat.name}`}
                       onClick={() => catalog.remove(sat.noradId)}
                     >
@@ -265,10 +263,10 @@ export function LeftSidebar({
         aria-label="調整衛星清單高度"
         data-testid="sidebar-split"
         title="上下拖曳調整高度"
-        className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center bg-cyan-950/40 hover:bg-cyan-800/70"
+        className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center bg-radar-bg hover:bg-radar-hover"
         onMouseDown={startSplitDrag}
       >
-        <span className="h-0.5 w-8 rounded-full bg-cyan-700 group-hover:bg-cyan-200" />
+        <span className="h-0.5 w-8 rounded bg-radar-split group-hover:bg-radar-label" />
       </div>
 
       <PassList

@@ -49,26 +49,32 @@ export function splitGroundTrack(samples: LookSample[]): LookSample[][] {
   return segments
 }
 
-export interface SkyTracks {
-  ground: LookSample[]
-  passTracks: LookSample[][]
-}
+const FALLBACK_SPAN_MS = 15 * 60 * 1000
+const FALLBACK_STEP_MS = 20_000
 
-export function buildTracks(
+export function buildPassTracks(
   line1: string,
   line2: string,
   observer: ObserverSite,
   passes: PassPrediction[],
   windowStart: Date,
-): SkyTracks {
+): LookSample[][] {
   const start = windowStart.getTime()
   const end = start + DAY_MS
-  const ground = sampleLooks(line1, line2, observer, start, end, 90_000)
-  const passTracks = passes.map((pass) => {
+  return passes.map((pass) => {
     const window = passWindow(pass, start, end)
     return sampleLooks(line1, line2, observer, window.start, window.end, 15_000).filter(
       (sample) => sample.elevationDeg >= 0,
     )
   })
-  return { ground, passTracks }
+}
+
+/** One short arc from the current computation time when the satellite has no passes. */
+export function buildFallbackTrack(
+  line1: string,
+  line2: string,
+  observer: ObserverSite,
+  startMs: number,
+): LookSample[] {
+  return sampleLooks(line1, line2, observer, startMs, startMs + FALLBACK_SPAN_MS, FALLBACK_STEP_MS)
 }

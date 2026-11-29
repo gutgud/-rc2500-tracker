@@ -28,9 +28,9 @@ export function ObserverEditor({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-cyan-950 px-2 py-1 text-left hover:border-cyan-700 md:gap-2 md:px-2.5 md:py-1.5"
+        className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-radar-line bg-radar-surface px-2 py-1 text-left text-radar-label hover:bg-radar-hover md:gap-2 md:px-2.5 md:py-1.5"
       >
-        <LocateFixed size={14} className={`shrink-0 ${site ? 'text-radar-cyan' : 'text-radar-amber'}`} />
+        <LocateFixed size={14} className={`shrink-0 ${site ? 'text-radar-label' : 'text-radar-amber'}`} />
         <span className="min-w-0 font-mono text-[10px] leading-tight break-words md:text-xs md:whitespace-nowrap" data-testid="observer-coords">
           {site ? `${formatLat(site.latitudeDeg)}  ${formatLon(site.longitudeDeg)}  ${formatMeters(site.altitudeM)}` : '觀測站未設定'}
         </span>
@@ -111,7 +111,7 @@ function ObserverForm({
           aria-modal="true"
           aria-labelledby="observer-dialog-title"
           data-testid="observer-dialog"
-          className="w-full max-w-md rounded-lg border border-cyan-800 bg-[#0c1728] p-5 shadow-2xl"
+          className="w-full max-w-md rounded-md border border-radar-line bg-radar-panel p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)]"
           onClick={(event) => event.stopPropagation()}
           onSubmit={(event) => {
             event.preventDefault()
@@ -120,7 +120,7 @@ function ObserverForm({
         >
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 id="observer-dialog-title" className="text-base font-semibold text-slate-100">
+              <h2 id="observer-dialog-title" className="text-base font-semibold text-radar-ink">
                 觀測站位置設定
               </h2>
               <p className="mt-1 text-xs leading-5 text-radar-dim">東經、北緯為正。設定會存入這個瀏覽器。</p>
@@ -128,14 +128,14 @@ function ObserverForm({
             <button
               type="button"
               aria-label="關閉"
-              className="shrink-0 rounded-md px-2 py-0.5 text-xl leading-none text-slate-300 hover:bg-cyan-950 hover:text-white"
+              className="shrink-0 rounded-md px-2 py-0.5 text-xl leading-none text-radar-label hover:bg-radar-hover hover:text-radar-ink"
               onClick={onClose}
             >
               ×
             </button>
           </div>
           <div className="space-y-3">
-            <label className="block text-sm text-cyan-100/90">
+            <label className="block text-sm text-radar-label">
               緯度 (Latitude)
               <input
                 ref={latRef}
@@ -147,7 +147,7 @@ function ObserverForm({
                 onChange={(event) => setLat(event.target.value)}
               />
             </label>
-            <label className="block text-sm text-cyan-100/90">
+            <label className="block text-sm text-radar-label">
               經度 (Longitude)
               <input
                 className={`${fieldClass} mt-1.5`}
@@ -158,7 +158,7 @@ function ObserverForm({
                 onChange={(event) => setLon(event.target.value)}
               />
             </label>
-            <label className="block text-sm text-cyan-100/90">
+            <label className="block text-sm text-radar-label">
               海拔高度 (Altitude, m)
               <input
                 className={`${fieldClass} mt-1.5`}

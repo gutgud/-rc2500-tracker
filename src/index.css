@@ -3,14 +3,82 @@
 @theme {
   --font-sans: "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
-  --color-radar-bg: #070b12;
-  --color-radar-panel: #0b1220;
-  --color-radar-ink: #d7e3ee;
-  --color-radar-dim: #8aa0b4;
-  --color-radar-cyan: #67e8f9;
-  --color-radar-green: #4ade80;
-  --color-radar-amber: #fbbf24;
-  --color-radar-red: #fb7185;
+  --color-radar-bg: #0b0c0e;
+  --color-radar-panel: #14161a;
+  --color-radar-surface: #1c1f26;
+  --color-radar-hover: #252932;
+  --color-radar-line: #262a34;
+  --color-radar-edge: #2e3340;
+  --color-radar-ink: #f3f4f6;
+  --color-radar-label: #d1d5db;
+  --color-radar-dim: #9ca3af;
+  --color-radar-mute: #6b7280;
+  --color-radar-on: #f3f4f6;
+  --color-radar-on-ink: #0b0c0e;
+  --color-radar-on-dim: #374151;
+  --color-radar-row: #252932;
+  --color-radar-focus: #3a4050;
+  --color-radar-split: #2e3340;
+  --color-radar-green: #10b981;
+  --color-radar-green-soft: rgb(16 185 129 / 10%);
+  --color-radar-green-line: #10b981;
+  --color-radar-amber: #f59e0b;
+  --color-radar-amber-soft: #14161a;
+  --color-radar-amber-line: #f59e0b;
+  --color-radar-red: #ef4444;
+  --color-radar-red-soft: rgb(239 68 68 / 10%);
+  --color-radar-red-line: #dc2626;
+  --color-radar-accent-ink: #0b0c0e;
+  --color-radar-plot: #14161a;
+  --color-radar-plot-line: #2a2f3a;
+  --color-radar-plot-tick: #6b7280;
+  --color-radar-plot-compass: #9ca3af;
+  --color-radar-track: #e5e7eb;
+  --color-radar-track-dim: #3a4150;
+  --color-radar-sat: #f3f4f6;
+  --color-radar-sat-ring: #f3f4f6;
+  --color-radar-aim: #f59e0b;
+  --color-radar-aim-ring: #f59e0b;
+}
+
+[data-theme='light'] {
+  --color-radar-bg: #e5e7eb;
+  --color-radar-panel: #ffffff;
+  --color-radar-surface: #f3f4f6;
+  --color-radar-hover: #e5e7eb;
+  --color-radar-line: #9ca3af;
+  --color-radar-edge: #9ca3af;
+  --color-radar-ink: #09090b;
+  --color-radar-label: #374151;
+  --color-radar-dim: #374151;
+  --color-radar-mute: #374151;
+  --color-radar-on: #09090b;
+  --color-radar-on-ink: #ffffff;
+  --color-radar-on-dim: #e5e7eb;
+  --color-radar-row: #d1d5db;
+  --color-radar-focus: #374151;
+  --color-radar-split: #9ca3af;
+  --color-radar-green: #047857;
+  --color-radar-green-soft: #ecfdf5;
+  --color-radar-green-line: #059669;
+  --color-radar-amber: #b45309;
+  --color-radar-amber-soft: #fffbeb;
+  --color-radar-amber-line: #d97706;
+  --color-radar-red: #b91c1c;
+  --color-radar-red-soft: #fef2f2;
+  --color-radar-red-line: #dc2626;
+  --color-radar-accent-ink: #ffffff;
+  --color-radar-plot: #ffffff;
+  --color-radar-plot-line: #6b7280;
+  --color-radar-plot-tick: #374151;
+  --color-radar-plot-compass: #09090b;
+  --color-radar-track: #c2410c;
+  --color-radar-track-dim: #6b7280;
+  --color-radar-sat: #1d4ed8;
+  --color-radar-sat-ring: #ffffff;
+  --color-radar-aim: #c2410c;
+  --color-radar-aim-ring: #ffffff;
+  color-scheme: light;
 }
 
 html,
@@ -19,13 +87,17 @@ body,
   height: 100%;
 }
 
+:root {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
   overflow: hidden;
   background: var(--color-radar-bg);
   color: var(--color-radar-ink);
   font-family: var(--font-sans);
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 #root {
@@ -33,26 +105,37 @@ body {
 }
 
 .dashboard {
-  background-image:
-    radial-gradient(circle at 50% -20%, rgba(34, 211, 238, 0.09), transparent 46%),
-    linear-gradient(rgba(103, 232, 249, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(103, 232, 249, 0.035) 1px, transparent 1px);
-  background-size: auto, 28px 28px, 28px 28px;
+  background: var(--color-radar-bg);
+}
+
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme='light'] .metric {
+  font-weight: 600;
+}
+
+[data-theme='light'] .warn-chip {
+  border: 1px solid var(--color-radar-amber-line);
+  border-radius: 0.25rem;
+  background: var(--color-radar-amber-soft);
+  padding: 0 0.3rem;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #155e75 transparent;
+  scrollbar-color: var(--color-radar-edge) transparent;
 }
 
 ::selection {
-  background: rgba(34, 211, 238, 0.35);
+  background: color-mix(in srgb, var(--color-radar-ink) 24%, transparent);
 }
 
 .leaflet-container {
   height: 100%;
   width: 100%;
-  background: #0b1220;
+  background: var(--color-radar-plot);
   font-family: var(--font-sans);
 }
 
@@ -63,11 +146,105 @@ body {
 }
 
 .leaflet-control-attribution {
-  background: rgba(7, 16, 28, 0.82) !important;
-  color: #8aa0b4 !important;
+  background: color-mix(in srgb, var(--color-radar-panel) 92%, transparent) !important;
+  color: var(--color-radar-dim) !important;
   font-size: 10px !important;
 }
 
 .leaflet-control-attribution a {
-  color: #67e8f9 !important;
+  color: var(--color-radar-label) !important;
+}
+
+.sky-disk,
+.sky-ring,
+.sky-spoke {
+  stroke: var(--color-radar-plot-line);
+  stroke-width: 1;
+}
+
+.sky-disk {
+  fill: var(--color-radar-plot);
+}
+
+.sky-ring,
+.sky-track,
+.sky-track-dim {
+  fill: none;
+}
+
+.sky-spoke {
+  opacity: 0.65;
+}
+
+.sky-spoke-cardinal {
+  opacity: 1;
+}
+
+.sky-tick {
+  fill: var(--color-radar-plot-tick);
+}
+
+.sky-compass {
+  fill: var(--color-radar-plot-compass);
+}
+
+.sky-track {
+  stroke: var(--color-radar-track);
+  stroke-width: 2.2;
+}
+
+.sky-event {
+  fill: var(--color-radar-plot);
+  stroke: var(--color-radar-track);
+  stroke-width: 1.5;
+}
+
+.sky-event-label {
+  fill: var(--color-radar-plot-compass);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.sky-track-dim {
+  stroke: var(--color-radar-track-dim);
+  stroke-width: 1;
+  opacity: 0.85;
+}
+
+.sky-sat,
+.sky-aim {
+  stroke-width: 0;
+}
+
+.sky-sat {
+  fill: var(--color-radar-sat);
+  stroke: var(--color-radar-sat-ring);
+}
+
+.sky-aim {
+  fill: var(--color-radar-aim);
+  stroke: var(--color-radar-aim-ring);
+}
+
+.sky-label {
+  fill: var(--color-radar-sat);
+}
+
+[data-theme='light'] .sky-disk,
+[data-theme='light'] .sky-ring,
+[data-theme='light'] .sky-spoke {
+  stroke-width: 1.5;
+}
+
+[data-theme='light'] .sky-spoke {
+  opacity: 1;
+}
+
+[data-theme='light'] .sky-track {
+  stroke-width: 2.6;
+}
+
+[data-theme='light'] .sky-sat,
+[data-theme='light'] .sky-aim {
+  stroke-width: 2;
 }

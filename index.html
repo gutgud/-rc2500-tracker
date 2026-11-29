@@ -6,6 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="本機網頁版衛星追蹤與 RC2500 雲台控制" />
     <title>RC2500 衛星追蹤</title>
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('rc2500-theme') === 'light' ? 'light' : 'dark'
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark'
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

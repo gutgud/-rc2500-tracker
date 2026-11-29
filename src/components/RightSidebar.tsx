@@ -1,12 +1,13 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Crosshair, OctagonX, Square } from 'lucide-react'
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import type { ControlMode } from '../controlMode.ts'
 import { parseGoto } from '../hardware/autoTrack.ts'
 import { azimuthDelta } from '../lib/angles.ts'
 import { formatAzimuth, formatElevation, formatKm, formatTleAge, formatUtcDateTime } from '../lib/format.ts'
 import type { LookSample, ObserverSite, Satellite } from '../types/tracking.ts'
 import { DopplerPanel } from './DopplerPanel.tsx'
 import { Panel } from './Panel.tsx'
-import { buttonClass, fieldClass } from './ui.ts'
+import { buttonClass, buttonDangerClass, fieldClass, sectionTitleClass } from './ui.ts'
 
 export function RightSidebar({
   satellite,
@@ -18,6 +19,8 @@ export function RightSidebar({
   wallNow,
   onStartRehearsal,
   rotator,
+  controlMode,
+  manualPanel,
   linked,
   autoTrack,
   onAutoTrack,
@@ -43,6 +46,8 @@ export function RightSidebar({
   wallNow: Date
   onStartRehearsal: (startMs: number, endMs: number) => void
   rotator: { azimuthDeg: number; elevationDeg: number } | null
+  controlMode: ControlMode
+  manualPanel: ReactNode
   linked: boolean
   autoTrack: boolean
   onAutoTrack: (enabled: boolean) => void
@@ -65,10 +70,10 @@ export function RightSidebar({
   const age = epoch ? formatTleAge(epoch, now) : null
 
   return (
-    <Panel title="遙測與控制" icon={<Crosshair size={14} className="text-radar-cyan" />} className="border-cyan-950 md:border-l">
+    <Panel title="遙測與控制" icon={<Crosshair size={14} className="text-radar-label" />} className="border-radar-line md:border-l">
       <div className="space-y-4 px-3 py-3">
         <section>
-          <h3 className="text-sm text-slate-100">{satellite?.name ?? '未選擇衛星'}</h3>
+          <h3 className="text-sm text-radar-ink">{satellite?.name ?? '未選擇衛星'}</h3>
           <p className="font-mono text-[11px] text-radar-dim">
             {satellite ? `NORAD ${satellite.noradId}` : 'NORAD —'}
             {epoch ? ` · 曆元 ${formatUtcDateTime(epoch)}` : ''}
@@ -78,7 +83,7 @@ export function RightSidebar({
         </section>
 
         <section>
-          <h3 className="mb-2 text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">即時角度</h3>
+          <h3 className={`mb-2 ${sectionTitleClass}`}>即時角度</h3>
           <table className="w-full border-collapse text-left font-mono text-xs">
             <thead className="text-[10px] tracking-wide text-radar-dim">
               <tr>
@@ -88,13 +93,13 @@ export function RightSidebar({
               </tr>
             </thead>
             <tbody>
-              <tr className="text-radar-cyan">
+              <tr className="metric text-radar-ink tabular-nums">
                 <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">目標</th>
                 <td data-testid="target-az">{look ? formatAzimuth(look.azimuthDeg) : '—'}</td>
                 <td data-testid="target-el">{look ? formatElevation(look.elevationDeg) : '—'}</td>
               </tr>
-              <tr className="text-rose-300">
-                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">雲台</th>
+              <tr className="text-radar-label tabular-nums">
+                <th className="py-1 pr-2 font-sans text-[11px] font-medium text-radar-dim">{controlMode === 'manual' ? '天線' : '雲台'}</th>
                 <td data-testid="rotator-az">{rotator ? formatAzimuth(rotator.azimuthDeg) : '—'}</td>
                 <td data-testid="rotator-el">{rotator ? formatElevation(rotator.elevationDeg) : '—'}</td>
               </tr>
@@ -108,24 +113,30 @@ export function RightSidebar({
           <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
             <div>
               <dt className="text-[10px] text-radar-dim">斜距</dt>
-              <dd className="font-mono text-slate-100">{look ? `${formatKm(look.rangeKm)} km` : '—'}</dd>
+              <dd className="font-mono text-radar-ink tabular-nums">{look ? `${formatKm(look.rangeKm)} km` : '—'}</dd>
             </div>
             <div>
               <dt className="text-[10px] text-radar-dim">軌道高度</dt>
-              <dd className="font-mono text-slate-100">{look ? `${formatKm(look.altitudeKm)} km` : '—'}</dd>
+              <dd className="font-mono text-radar-ink tabular-nums">{look ? `${formatKm(look.altitudeKm)} km` : '—'}</dd>
             </div>
           </dl>
-          <p className="mt-2 text-[10px] leading-4 text-radar-dim">連線後每 {pollIntervalMs} ms 送出 C2。仰角低於 0° 時不會送出追蹤指令。</p>
+          {controlMode === 'manual' ? null : (
+            <p className="mt-2 text-[10px] leading-4 text-radar-dim">連線後每 {pollIntervalMs} ms 送出 C2。仰角低於 0° 時不會送出追蹤指令。</p>
+          )}
         </section>
 
         <DopplerPanel satellite={satellite} observer={observer} effectiveTime={now} />
 
-        <section className={`space-y-2 rounded-md border p-3 ${autoTrack ? 'border-cyan-400 shadow-[0_0_18px_rgba(34,211,238,0.15)]' : 'border-cyan-950'}`}>
-          <h3 className="text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">自動追蹤</h3>
-          <label className="flex items-center gap-2 text-sm font-medium text-slate-100">
+        {controlMode === 'manual' ? (
+          manualPanel
+        ) : (
+        <>
+        <section className={`space-y-2 rounded-md border p-3 ${autoTrack ? 'border-radar-green-line bg-radar-green-soft' : 'border-radar-line bg-radar-surface/40'}`}>
+          <h3 className={sectionTitleClass}>自動追蹤</h3>
+          <label className={`flex items-center gap-2 text-sm font-medium ${autoTrack ? 'text-radar-green' : 'text-radar-ink'}`}>
             <input
               type="checkbox"
-              className="accent-cyan-400"
+              className="accent-radar-green"
               data-testid="auto-track"
               checked={autoTrack}
               disabled={!linked}
@@ -178,10 +189,8 @@ export function RightSidebar({
           ) : null}
         </section>
 
-        <CustomRehearsal wallNow={wallNow} onStart={onStartRehearsal} />
-
-        <section className="rounded-md border border-cyan-950 p-3">
-          <h3 className="mb-2 text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">手動控制</h3>
+        <section className="rounded-md border border-radar-line bg-radar-surface/40 p-3">
+          <h3 className={`mb-2 ${sectionTitleClass}`}>手動控制</h3>
           <div className="mx-auto grid w-40 grid-cols-3 gap-2">
             <span />
             <PadButton label="仰角上升" command="U" disabled={!linked} onDown={onJogStart} onUp={onJogStop}><ArrowUp size={15} /></PadButton>
@@ -224,18 +233,22 @@ export function RightSidebar({
           <button
             type="button"
             data-testid="emergency-stop-side"
-            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-rose-600 px-3 py-2 text-xs font-bold text-white shadow-[0_0_18px_rgba(244,63,94,0.28)]"
+            className={`${buttonDangerClass} mt-2 w-full px-3 py-2`}
             onClick={onStop}
           >
             <OctagonX size={14} />
             緊急停止
           </button>
         </section>
+        </>
+        )}
+
+        <CustomRehearsal wallNow={wallNow} onStart={onStartRehearsal} />
 
         {satellite ? (
           <details className="text-[11px] text-radar-dim">
-            <summary className="cursor-pointer text-slate-300">原始 TLE</summary>
-            <pre className="mt-2 overflow-auto font-mono text-[10px] leading-4 text-slate-300">{satellite.name}{'\n'}{satellite.line1}{'\n'}{satellite.line2}</pre>
+            <summary className="cursor-pointer text-radar-label">原始 TLE</summary>
+            <pre className="mt-2 overflow-auto font-mono text-[10px] leading-4 text-radar-label">{satellite.name}{'\n'}{satellite.line1}{'\n'}{satellite.line2}</pre>
           </details>
         ) : null}
       </div>
@@ -249,8 +262,8 @@ function CustomRehearsal({ wallNow, onStart }: { wallNow: Date; onStart: (startM
   const [formError, setFormError] = useState<string | null>(null)
 
   return (
-    <details className="rounded-md border border-amber-900/70 bg-amber-950/20 p-3">
-      <summary className="cursor-pointer text-[11px] tracking-[0.14em] text-amber-200/90 uppercase">自訂模擬時間</summary>
+    <details className="rounded-md border border-radar-line bg-radar-surface/40 p-3">
+      <summary className="cursor-pointer text-[11px] tracking-[0.14em] text-radar-amber uppercase">自訂模擬時間</summary>
       <form
         className="mt-3 space-y-2"
         onSubmit={(event) => {

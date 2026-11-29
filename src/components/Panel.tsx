@@ -15,8 +15,8 @@ export function Panel({
   className?: string
 }) {
   return (
-    <section className={`flex h-full min-h-0 min-w-0 flex-col bg-radar-panel/80 ${className}`}>
-      <header className="flex shrink-0 items-center gap-2 border-b border-cyan-950 px-3 py-2">
+    <section className={`flex h-full min-h-0 min-w-0 flex-col bg-radar-panel ${className}`}>
+      <header className="flex shrink-0 items-center gap-2 border-b border-radar-line px-3 py-2">
         {icon}
         <h2 className={panelTitleClass}>{title}</h2>
         {extra ? <div className="ml-auto">{extra}</div> : null}

@@ -12,7 +12,7 @@ const tabs: { id: MobileTab; label: string; icon: ReactNode }[] = [
 export function MobileTabBar({ tab, onChange }: { tab: MobileTab; onChange: (tab: MobileTab) => void }) {
   return (
     <nav
-      className="z-30 flex shrink-0 border-t border-cyan-950 bg-[#080e18]/95 pb-[env(safe-area-inset-bottom)] md:hidden"
+      className="z-30 flex shrink-0 gap-1 border-t border-radar-line bg-radar-panel px-1 pb-[env(safe-area-inset-bottom)] md:hidden"
       aria-label="主要畫面"
       data-testid="mobile-tabs"
     >
@@ -22,7 +22,7 @@ export function MobileTabBar({ tab, onChange }: { tab: MobileTab; onChange: (tab
           <button
             key={item.id}
             type="button"
-            className={`flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] tracking-wide ${active ? 'text-cyan-200' : 'text-radar-dim'}`}
+            className={`flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-md py-1.5 text-[10px] tracking-wide ${active ? 'bg-radar-on font-semibold text-radar-on-ink' : 'text-radar-dim'}`}
             aria-current={active ? 'page' : undefined}
             onClick={() => onChange(item.id)}
           >

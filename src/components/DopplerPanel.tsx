@@ -113,9 +113,9 @@ function initialState(noradId: string | null): PanelState {
 }
 
 function shiftClass(shiftMhz: number): string {
-  if (shiftMhz > 0) return 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
-  if (shiftMhz < 0) return 'border-rose-400/40 bg-rose-400/10 text-rose-300'
-  return 'border-cyan-900 text-radar-dim'
+  if (shiftMhz > 0) return 'border-radar-green-line bg-radar-green-soft text-radar-green'
+  if (shiftMhz < 0) return 'border-radar-amber-line bg-radar-amber-soft text-radar-amber'
+  return 'border-radar-line text-radar-mute'
 }
 
 function optionLabel(entry: FrequencyEntry, markStatus: boolean): string {
@@ -248,8 +248,8 @@ export function DopplerPanel({
   }
 
   return (
-    <section className="min-w-0 rounded-md border border-cyan-950 p-3" data-testid="doppler-panel">
-      <h3 className="text-[11px] tracking-[0.14em] text-cyan-200/70 uppercase">多普勒頻率 (Doppler)</h3>
+    <section className="min-w-0 rounded-md border border-radar-line bg-radar-surface/40 p-3" data-testid="doppler-panel">
+      <h3 className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">多普勒頻率 (Doppler)</h3>
       <label className="mt-2 block min-w-0 text-[11px] text-radar-dim">
         轉發器
         <select
@@ -275,7 +275,7 @@ export function DopplerPanel({
         {view.builtin.length > 0 ? (
           <button
             type="button"
-            className="shrink-0 rounded border border-cyan-900 px-1.5 py-0.5 text-[10px] text-cyan-100 hover:border-cyan-400 disabled:cursor-not-allowed disabled:text-slate-600"
+            className="shrink-0 rounded border border-radar-edge bg-radar-surface px-1.5 py-0.5 text-[10px] text-radar-label hover:bg-radar-hover disabled:cursor-not-allowed disabled:text-radar-mute"
             data-testid="doppler-sync"
             disabled={!satellite || view.onlinePhase === 'loading'}
             onClick={syncOnline}
@@ -318,7 +318,7 @@ export function DopplerPanel({
       </div>
       {ctcss ? (
         <p
-          className="mt-2 inline-flex max-w-full rounded border border-amber-400/50 bg-amber-400/10 px-2 py-0.5 text-[11px] leading-4 break-words text-amber-200"
+          className="mt-2 inline-flex max-w-full rounded border border-radar-amber-line bg-radar-amber-soft px-2 py-0.5 text-[11px] leading-4 font-semibold break-words text-radar-amber"
           data-testid="doppler-ctcss"
         >
           啞音：{ctcss}
@@ -365,7 +365,7 @@ function FrequencyReadout({
     <div className="min-w-0">
       <div className="text-[10px] text-radar-dim">{label}</div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <p className="min-w-0 font-mono text-xl leading-tight tracking-tight break-all text-slate-50 md:text-2xl" data-testid={frequencyTestId}>
+        <p className="metric min-w-0 font-mono text-xl leading-tight tracking-tight break-all text-radar-ink tabular-nums md:text-2xl" data-testid={frequencyTestId}>
           {frequency == null ? '—' : formatFrequencyMhz(frequency)}
         </p>
         {shift == null ? null : (
@@ -406,7 +406,7 @@ function rateText(satellite: Satellite | null, observer: ObserverSite | null, ra
 
 function rateClass(rangeRateKmS: number | null): string {
   if (rangeRateKmS == null) return 'text-radar-dim'
-  if (rangeRateKmS < -0.005) return 'text-emerald-300'
+  if (rangeRateKmS < -0.005) return 'text-radar-green'
   if (rangeRateKmS > 0.005) return 'text-radar-amber'
   return 'text-radar-dim'
 }

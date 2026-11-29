@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ControlMode } from './controlMode.ts'
 import { CenterStage } from './components/CenterStage.tsx'
+import { Wt901Panel } from './components/Wt901Panel.tsx'
 import { LeftSidebar } from './components/LeftSidebar.tsx'
 import { MobileTabBar, type MobileTab } from './components/MobileTabBar.tsx'
 import { RightSidebar } from './components/RightSidebar.tsx'
@@ -13,14 +15,17 @@ import { usePasses } from './hooks/usePasses.ts'
 import { useAutoTrack } from './hooks/useAutoTrack.ts'
 import { useRotatorLink } from './hooks/useRotatorLink.ts'
 import { useVirtualClock } from './hooks/useVirtualClock.ts'
+import { useWt901 } from './hooks/useWt901.ts'
 import { preferredPassIndex } from './lib/passSelect.ts'
-import { buildTracks } from './lib/track.ts'
+import { buildFallbackTrack, buildPassTracks } from './lib/track.ts'
 import type { LookSample } from './types/tracking.ts'
 
 export default function App() {
   const observer = useObserver()
   const catalog = useCatalog()
   const link = useRotatorLink()
+  const sensor = useWt901()
+  const [controlMode, setControlMode] = useState<ControlMode>('rotator')
   const noteRef = useRef(link.note)
   useEffect(() => {
     noteRef.current = link.note
@@ -31,7 +36,7 @@ export default function App() {
   const passes = usePasses(catalog.selected, observer.site)
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [mobileTab, setMobileTab] = useState<MobileTab>('sky')
-  const linked = link.status === 'open' || link.status === 'simulator'
+  const linked = controlMode === 'simulator' ? link.status === 'simulator' : controlMode === 'rotator' && link.status === 'open'
   const tracking = useAutoTrack({
     linked,
     look: live.look,
@@ -44,17 +49,25 @@ export default function App() {
     tracking.disarm()
     link.emergencyStop()
   }
+  const changeControlMode = (next: ControlMode) => {
+    if (next === controlMode) return
+    tracking.disarm()
+    if (link.status === 'open' || link.status === 'simulator') link.emergencyStop()
+    if (next === 'simulator') void link.setSimulator(true)
+    else if (link.status === 'simulator') void link.setSimulator(false)
+    setControlMode(next)
+  }
+  const aim = controlMode === 'manual' ? sensor.pose : link.position
+  const aimLabel = controlMode === 'manual' ? '天線指向' : '雲台'
   const [pickedPass, setPickedPass] = useState<{ identity: string; index: number } | null>(null)
   const passIdentity = `${catalog.selected?.noradId ?? ''}|${passes.passes.map((pass) => pass.maxElevationTime.getTime()).join(',')}`
   const selectedPassIndex =
     pickedPass?.identity === passIdentity
       ? Math.min(pickedPass.index, passes.passes.length - 1)
       : preferredPassIndex(passes.passes, now)
-  const tracks = useMemo(() => {
-    if (!catalog.selected || !observer.site || !passes.computedAt) {
-      return { ground: [] as LookSample[], passTracks: [] as LookSample[][] }
-    }
-    return buildTracks(
+  const passTracks = useMemo(() => {
+    if (!catalog.selected || !observer.site || !passes.computedAt) return [] as LookSample[][]
+    return buildPassTracks(
       catalog.selected.line1,
       catalog.selected.line2,
       observer.site,
@@ -62,7 +75,17 @@ export default function App() {
       passes.computedAt,
     )
   }, [catalog.selected, observer.site, passes.computedAt, passes.passes])
-  const fitKey = `${passIdentity}|${selectedPassIndex}|${observer.site?.latitudeDeg ?? ''}|${observer.site?.longitudeDeg ?? ''}`
+  const fallbackMinute = Math.floor(now.getTime() / 60_000)
+  const fallbackTrack = useMemo(() => {
+    if (!catalog.selected || !observer.site || !passes.computedAt || passes.passes.length > 0) return [] as LookSample[]
+    return buildFallbackTrack(
+      catalog.selected.line1,
+      catalog.selected.line2,
+      observer.site,
+      fallbackMinute * 60_000,
+    )
+  }, [catalog.selected, fallbackMinute, observer.site, passes.computedAt, passes.passes.length])
+  const fitKey = `${passIdentity}|${selectedPassIndex}|${fallbackMinute}|${observer.site?.latitudeDeg ?? ''}|${observer.site?.longitudeDeg ?? ''}`
   const renderRehearsalBar = () =>
     clock.mode === 'simulation' && clock.range ? (
       <RehearsalBar
@@ -103,6 +126,9 @@ export default function App() {
         onSave={observer.save}
         onLocate={observer.locate}
         link={{ ...link, emergencyStop }}
+        controlMode={controlMode}
+        onControlMode={changeControlMode}
+        sensorConnected={sensor.status === 'open'}
       />
       {renderRehearsalBar() ? <div className="shrink-0 md:hidden">{renderRehearsalBar()}</div> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[25%_45%_30%]">
@@ -127,11 +153,12 @@ export default function App() {
             observer={observer.site}
             look={live.look}
             error={live.error}
-            passTracks={tracks.passTracks}
-            groundTrack={tracks.ground}
+            passTracks={passTracks}
+            fallbackTrack={fallbackTrack}
             selectedPassIndex={selectedPassIndex}
             fitKey={fitKey}
-            rotator={link.position}
+            rotator={aim}
+            aimLabel={aimLabel}
             banner={renderRehearsalBar()}
           />
         </div>
@@ -145,7 +172,25 @@ export default function App() {
           now={now}
           wallNow={clock.wall}
           onStartRehearsal={(startMs, endMs) => startRehearsal(startMs, endMs, null)}
-          rotator={link.position}
+          rotator={aim}
+          controlMode={controlMode}
+          manualPanel={
+            <Wt901Panel
+              supported={sensor.supported}
+              status={sensor.status}
+              message={sensor.message}
+              sample={sensor.sample}
+              pose={sensor.pose}
+              calibration={sensor.calibration}
+              look={live.look}
+              onConnect={() => void sensor.connect()}
+              onDisconnect={() => void sensor.disconnect()}
+              onCalibration={sensor.updateCalibration}
+              onZeroAzimuth={sensor.zeroAzimuth}
+              onZeroElevation={sensor.zeroElevation}
+              onClearCalibration={sensor.clearCalibration}
+            />
+          }
           linked={linked}
           autoTrack={tracking.enabled}
           onAutoTrack={tracking.setAutoTrack}
@@ -173,6 +218,7 @@ export default function App() {
         />
         </div>
       </div>
+      {controlMode === 'manual' ? null : (
       <SerialDrawer
         open={consoleOpen}
         onToggle={() => setConsoleOpen((open) => !open)}
@@ -183,6 +229,7 @@ export default function App() {
           link.send(command, ending)
         }}
       />
+      )}
       <MobileTabBar tab={mobileTab} onChange={setMobileTab} />
     </div>
   )
