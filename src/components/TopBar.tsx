@@ -5,6 +5,7 @@ import type { PhoneSensorStatus } from '../hooks/usePhoneOrientation.ts'
 import type { LinkStatus } from '../hooks/useRotatorLink.ts'
 import { formatClock, formatUtcClock } from '../lib/format.ts'
 import type { ObserverSite } from '../types/tracking.ts'
+import { ContactButton } from './ContactButton.tsx'
 import { ObserverEditor } from './ObserverEditor.tsx'
 import { useTheme } from '../hooks/useTheme.ts'
 import { buttonPrimaryClass } from './ui.ts'
@@ -48,20 +49,17 @@ export function TopBar({
   const toDaylight = theme === 'dark'
   return (
     <header className="z-40 shrink-0 overflow-x-hidden border-b border-radar-line bg-radar-panel">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 md:flex-nowrap md:gap-3 md:px-3 md:py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 md:gap-3 md:px-3 md:py-2">
       <div className="flex min-w-0 items-center gap-2 md:shrink-0 md:pr-2">
         <Satellite size={18} className="shrink-0 text-radar-label" />
-        <div className="min-w-0">
-          <div className="truncate text-sm font-semibold tracking-wide text-radar-ink">RC2500 衛星追蹤</div>
-          <div className="hidden text-[10px] tracking-[0.14em] text-radar-dim uppercase md:block">Phase 4 · 追蹤</div>
-        </div>
+        <div className="text-sm font-semibold leading-5 tracking-wide text-radar-ink">VR2YIM 的衛星追蹤</div>
       </div>
       <div className="min-w-0 font-mono text-[10px] leading-tight text-radar-dim md:shrink-0 md:text-[11px] md:leading-4">
         <div>本地 {formatClock(now)}</div>
         <div>UTC {formatUtcClock(now)}</div>
       </div>
       <ObserverEditor site={site} error={error} locating={locating} onSave={onSave} onLocate={onLocate} />
-      <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 md:ml-auto md:w-auto md:flex-nowrap md:gap-2">
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 md:ml-auto md:w-auto md:max-w-full md:justify-end md:gap-2">
         <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected, phoneStatus)}`} data-testid="link-status">
           {statusLabel(controlMode, link.status, sensorConnected, phoneStatus)}
         </span>
@@ -137,6 +135,7 @@ export function TopBar({
           <OctagonX size={14} />
           緊急停止
         </button>
+        <ContactButton />
       </div>
       </div>
     </header>
