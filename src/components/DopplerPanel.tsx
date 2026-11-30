@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { lookupBuiltinFrequencies, mhzToHz, type BuiltinFrequency } from '../data/builtinFrequencies.ts'
 import { satrecFromTle } from '../lib/orbit.ts'
 import type { ObserverSite, Satellite } from '../types/tracking.ts'
@@ -8,6 +8,7 @@ import {
   formatRangeRate,
   formatShiftKhz,
   parseBaseMhz,
+  type DopplerReading,
 } from '../utils/doppler.ts'
 import {
   loadTransmitters,
@@ -158,10 +159,12 @@ export function DopplerPanel({
   satellite,
   observer,
   effectiveTime,
+  onReading,
 }: {
   satellite: Satellite | null
   observer: ObserverSite | null
   effectiveTime: Date
+  onReading?: (reading: DopplerReading | null) => void
 }) {
   const noradId = satellite?.noradId ?? null
   const [state, setState] = useState(() => initialState(noradId))
@@ -205,6 +208,14 @@ export function DopplerPanel({
       uplinkMhz: parseBaseMhz(view.uplink),
     })
   }, [satrec, observer, effectiveTime, view.downlink, view.uplink])
+
+  const onReadingRef = useRef(onReading)
+  useEffect(() => {
+    onReadingRef.current = onReading
+  })
+  useEffect(() => {
+    onReadingRef.current?.(reading)
+  }, [reading])
 
   const transmitters = [...view.builtin, ...view.online]
   const known = transmitters.some((transmitter) => transmitter.uuid === view.selection)

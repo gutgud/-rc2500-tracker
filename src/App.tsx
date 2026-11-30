@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ControlMode } from './controlMode.ts'
 import { CenterStage } from './components/CenterStage.tsx'
+import { Ic705RemotePanel } from './components/Ic705RemotePanel.tsx'
 import { PhoneSensorPanel } from './components/PhoneSensorPanel.tsx'
 import { Wt901Panel } from './components/Wt901Panel.tsx'
 import { LeftSidebar } from './components/LeftSidebar.tsx'
@@ -18,6 +19,7 @@ import { useRotatorLink } from './hooks/useRotatorLink.ts'
 import { useVirtualClock } from './hooks/useVirtualClock.ts'
 import { usePhoneOrientation } from './hooks/usePhoneOrientation.ts'
 import { useKeyboardJog } from './hooks/useKeyboardJog.ts'
+import { useIc705Link } from './hooks/useIc705Link.ts'
 import { useWt901 } from './hooks/useWt901.ts'
 import { preferredPassIndex } from './lib/passSelect.ts'
 import { buildFallbackTrack, buildPassTracks } from './lib/track.ts'
@@ -29,6 +31,7 @@ export default function App() {
   const link = useRotatorLink()
   const sensor = useWt901()
   const phone = usePhoneOrientation()
+  const radio = useIc705Link()
   const [controlMode, setControlMode] = useState<ControlMode>('rotator')
   const [keyboardJog, setKeyboardJog] = useState(false)
   const noteRef = useRef(link.note)
@@ -146,8 +149,12 @@ export default function App() {
         onControlMode={changeControlMode}
         sensorConnected={sensor.status === 'open'}
         phoneStatus={phone.status}
+        radioConnected={radio.status === 'open'}
       />
       {renderRehearsalBar() ? <div className="shrink-0 md:hidden">{renderRehearsalBar()}</div> : null}
+      {controlMode === 'ic705' ? (
+        <Ic705RemotePanel radio={radio} />
+      ) : (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[25%_45%_30%]">
         <div className={mobilePaneClass(mobileTab === 'list')}>
           <LeftSidebar
@@ -191,6 +198,7 @@ export default function App() {
           onStartRehearsal={(startMs, endMs) => startRehearsal(startMs, endMs, null)}
           rotator={aim}
           controlMode={controlMode}
+          radio={radio}
           phonePanel={
             <PhoneSensorPanel
               status={phone.status}
@@ -259,6 +267,7 @@ export default function App() {
         />
         </div>
       </div>
+      )}
       {controlMode === 'rotator' || controlMode === 'simulator' ? (
       <SerialDrawer
         open={consoleOpen}
@@ -271,7 +280,7 @@ export default function App() {
         }}
       />
       ) : null}
-      <MobileTabBar tab={mobileTab} onChange={setMobileTab} />
+      {controlMode === 'ic705' ? null : <MobileTabBar tab={mobileTab} onChange={setMobileTab} />}
     </div>
   )
 }

@@ -1,11 +1,13 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Crosshair, OctagonX, Square } from 'lucide-react'
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { ControlMode } from '../controlMode.ts'
+import type { Ic705Link } from '../hooks/useIc705Link.ts'
 import { parseGoto } from '../hardware/autoTrack.ts'
 import { azimuthDelta, normalizeAzimuth } from '../lib/angles.ts'
 import { formatAzimuth, formatElevation, formatKm, formatTleAge, formatUtcDateTime } from '../lib/format.ts'
 import type { LookSample, ObserverSite, Satellite } from '../types/tracking.ts'
 import { DopplerPanel } from './DopplerPanel.tsx'
+import { Ic705Panel } from './Ic705Panel.tsx'
 import { Panel } from './Panel.tsx'
 import { buttonClass, buttonDangerClass, buttonOnClass, fieldClass, sectionTitleClass } from './ui.ts'
 
@@ -20,6 +22,7 @@ export function RightSidebar({
   onStartRehearsal,
   rotator,
   controlMode,
+  radio,
   manualPanel,
   phonePanel,
   linked,
@@ -51,6 +54,7 @@ export function RightSidebar({
   onStartRehearsal: (startMs: number, endMs: number) => void
   rotator: { azimuthDeg: number; elevationDeg: number } | null
   controlMode: ControlMode
+  radio: Ic705Link
   manualPanel: ReactNode
   phonePanel: ReactNode
   linked: boolean
@@ -72,6 +76,7 @@ export function RightSidebar({
   onPark: () => void
   onStop: () => void
 }) {
+  const [radioDoppler, setRadioDoppler] = useState<{ rxFreqMhz: number | null; txFreqMhz: number | null } | null>(null)
   const [gotoAzimuth, setGotoAzimuth] = useState('')
   const [gotoElevation, setGotoElevation] = useState('')
   const [gotoError, setGotoError] = useState<string | null>(null)
@@ -133,7 +138,17 @@ export function RightSidebar({
           ) : null}
         </section>
 
-        <DopplerPanel satellite={satellite} observer={observer} effectiveTime={now} />
+        <DopplerPanel
+          satellite={satellite}
+          observer={observer}
+          effectiveTime={now}
+          onReading={(reading) => {
+            const rxFreqMhz = reading?.rxFreqMhz ?? null
+            const txFreqMhz = reading?.txFreqMhz ?? null
+            setRadioDoppler((current) => (current?.rxFreqMhz === rxFreqMhz && current?.txFreqMhz === txFreqMhz ? current : { rxFreqMhz, txFreqMhz }))
+          }}
+        />
+        <Ic705Panel radio={radio} rxFreqMhz={radioDoppler?.rxFreqMhz ?? null} txFreqMhz={radioDoppler?.txFreqMhz ?? null} dopplerPush={controlMode !== 'ic705'} />
 
         {controlMode === 'manual' ? (
           manualPanel

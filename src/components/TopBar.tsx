@@ -23,6 +23,7 @@ export function TopBar({
   onControlMode,
   sensorConnected,
   phoneStatus,
+  radioConnected,
 }: {
   now: Date
   site: ObserverSite | null
@@ -46,6 +47,7 @@ export function TopBar({
   onControlMode: (mode: ControlMode) => void
   sensorConnected: boolean
   phoneStatus: PhoneSensorStatus
+  radioConnected: boolean
 }) {
   const connectDisabled = link.picking || (link.status !== 'open' && !link.serialSupported)
   const bluetooth = link.serialTransport === 'bluetooth-spp'
@@ -64,8 +66,8 @@ export function TopBar({
       </div>
       <ObserverEditor site={site} error={error} locating={locating} onSave={onSave} onLocate={onLocate} />
       <div className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 md:ml-auto md:w-auto md:max-w-full md:justify-end md:gap-2">
-        <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected, phoneStatus)}`} data-testid="link-status">
-          {statusLabel(controlMode, link.status, sensorConnected, phoneStatus)}
+        <span className={`font-mono text-[10px] tabular-nums ${statusClass(controlMode, link.status, sensorConnected, phoneStatus, radioConnected)}`} data-testid="link-status">
+          {statusLabel(controlMode, link.status, sensorConnected, phoneStatus, radioConnected)}
         </span>
         {link.fault ? (
           <span className="min-w-0 max-w-full truncate text-[10px] text-radar-amber" data-testid="link-fault" title={link.fault}>
@@ -153,18 +155,20 @@ export function TopBar({
   )
 }
 
-function statusLabel(mode: ControlMode, status: LinkStatus, sensorConnected: boolean, phoneStatus: PhoneSensorStatus): string {
+function statusLabel(mode: ControlMode, status: LinkStatus, sensorConnected: boolean, phoneStatus: PhoneSensorStatus, radioConnected: boolean): string {
   if (mode === 'simulator') return '模擬中'
   if (mode === 'manual') return sensorConnected ? '感測器已連線' : '手動'
   if (mode === 'phone') return phoneStatus === 'running' ? '手機感測中' : phoneStatus === 'denied' ? '權限被拒' : '手機'
+  if (mode === 'ic705') return radioConnected ? '電台已連線' : '電台未連線'
   if (status === 'open') return '已連線'
   return '未連線'
 }
 
-function statusClass(mode: ControlMode, status: LinkStatus, sensorConnected: boolean, phoneStatus: PhoneSensorStatus): string {
+function statusClass(mode: ControlMode, status: LinkStatus, sensorConnected: boolean, phoneStatus: PhoneSensorStatus, radioConnected: boolean): string {
   if (mode === 'simulator') return 'text-radar-amber'
   if (mode === 'manual') return sensorConnected ? 'text-radar-green' : 'text-radar-label'
   if (mode === 'phone') return phoneStatus === 'running' ? 'text-radar-green' : phoneStatus === 'denied' ? 'text-radar-red' : 'text-radar-label'
+  if (mode === 'ic705') return radioConnected ? 'text-radar-green' : 'text-radar-label'
   if (status === 'open') return 'text-radar-green'
   return 'text-radar-red'
 }

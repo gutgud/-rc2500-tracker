@@ -1,0 +1,305 @@
+import { Capacitor } from '@capacitor/core'
+import { useEffect, useRef, useState } from 'react'
+import {
+  civAvailable,
+  civTransport,
+  DEFAULT_IC705_BAUD,
+  isCivSelectionCancelled,
+  isIc705BaudRate,
+  openIc705,
+  parseCivAddress,
+  type CivSession,
+  type CivTransport,
+  type Ic705BaudRate,
+  type AgcSpeed,
+  type Duplex,
+  type FilterSlot,
+  type MeterReading,
+  type PreampLevel,
+  type RadioMode,
+} from '../utils/icomCiv.ts'
+
+export type Ic705Status = 'idle' | 'open'
+
+export type Ic705Link = {
+  native: boolean
+  transport: CivTransport | 'none'
+  supported: boolean
+  status: Ic705Status
+  picking: boolean
+  label: string | null
+  fault: string | null
+  setFault: (message: string | null) => void
+  baudRate: Ic705BaudRate
+  setBaudRate: (baudRate: Ic705BaudRate) => void
+  addressText: string
+  setAddressText: (value: string) => void
+  frequencyHz: number | null
+  mode: RadioMode | null
+  connect: () => Promise<void>
+  disconnect: () => Promise<void>
+  setFrequency: CivSession['setFrequency']
+  tuneHz: (hz: number) => Promise<void>
+  setMode: (mode: RadioMode) => Promise<void>
+  sync: () => Promise<void>
+  readFrequency: () => Promise<void>
+  readMode: () => Promise<void>
+  readSMeter: () => Promise<number>
+  readSwr: () => Promise<number>
+  readPoMeter: () => Promise<MeterReading>
+  readAlcMeter: () => Promise<MeterReading>
+  setRitEnabled: (on: boolean) => Promise<void>
+  setRitOffset: (hz: number) => Promise<void>
+  setFilter: (modeByte: number, filter: FilterSlot) => Promise<void>
+  setAgc: (speed: AgcSpeed) => Promise<void>
+  setDuplex: (dir: Duplex) => Promise<void>
+  setToneEnabled: (on: boolean) => Promise<void>
+  setToneFreq: (hz10: number) => Promise<void>
+  sendCwMessage: (text: string) => Promise<void>
+  setAfGain: (percent: number) => Promise<void>
+  setRfGain: (percent: number) => Promise<void>
+  setSquelch: (percent: number) => Promise<void>
+  setRfPower: (percent: number) => Promise<void>
+  setPreamp: (level: PreampLevel) => Promise<void>
+  setAttenuator: (on: boolean) => Promise<void>
+  setNb: (on: boolean) => Promise<void>
+  setNr: (on: boolean) => Promise<void>
+  selectVfo: (vfo: 'A' | 'B') => Promise<void>
+  swapVfo: () => Promise<void>
+  setSplit: (on: boolean) => Promise<void>
+  setPtt: (tx: boolean) => Promise<void>
+}
+
+export function useIc705Link(): Ic705Link {
+  const native = Capacitor.isNativePlatform()
+  const transport = civTransport()
+  const supported = civAvailable()
+  const [status, setStatus] = useState<Ic705Status>('idle')
+  const [picking, setPicking] = useState(false)
+  const [label, setLabel] = useState<string | null>(null)
+  const [fault, setFault] = useState<string | null>(null)
+  const [baudRate, setBaudRate] = useState<Ic705BaudRate>(DEFAULT_IC705_BAUD)
+  const [addressText, setAddressText] = useState('A4')
+  const [frequencyHz, setFrequencyHz] = useState<number | null>(null)
+  const [mode, setModeState] = useState<RadioMode | null>(null)
+  const sessionRef = useRef<CivSession | null>(null)
+  const statusRef = useRef<Ic705Status>('idle')
+  const aliveRef = useRef(true)
+
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      const session = sessionRef.current
+      sessionRef.current = null
+      void session?.close()
+    }
+  }, [])
+
+  const connect = async () => {
+    if (picking || statusRef.current === 'open') return
+    if (!supported) {
+      setFault(native ? '這台裝置無法使用藍牙串口' : '這個瀏覽器沒有 Web Serial，請改用 Chrome 或 Edge')
+      return
+    }
+    const civAddress = parseCivAddress(addressText)
+    if (civAddress == null) {
+      setFault('CI-V 地址請輸入 00 到 FF 的十六進位，例如 A4')
+      return
+    }
+    setFault(null)
+    setPicking(true)
+    const opened: { current: CivSession | null } = { current: null }
+    try {
+      const session = await openIc705({
+        baudRate,
+        civAddress,
+        onDisconnect: (message) => {
+          if (!aliveRef.current || opened.current == null || sessionRef.current !== opened.current) return
+          sessionRef.current = null
+          statusRef.current = 'idle'
+          setStatus('idle')
+          setLabel(null)
+          setFrequencyHz(null)
+          setModeState(null)
+          setFault(message)
+        },
+      })
+      if (!aliveRef.current) {
+        await session.close()
+        return
+      }
+      opened.current = session
+      sessionRef.current = session
+      statusRef.current = 'open'
+      setLabel(session.label)
+      setStatus('open')
+      setFault(null)
+    } catch (error) {
+      if (!aliveRef.current) return
+      if (isCivSelectionCancelled(error)) {
+        setFault(native ? '已取消選擇藍牙電台' : '已取消選擇串口')
+        return
+      }
+      setFault(`連線失敗：${errorText(error)}`)
+    } finally {
+      if (aliveRef.current) setPicking(false)
+    }
+  }
+
+  const disconnect = async () => {
+    const session = sessionRef.current
+    sessionRef.current = null
+    statusRef.current = 'idle'
+    setStatus('idle')
+    setLabel(null)
+    setFrequencyHz(null)
+    setModeState(null)
+    setPicking(false)
+    try {
+      await session?.close()
+    } catch (error) {
+      setFault(`斷開時發生錯誤：${errorText(error)}`)
+    }
+  }
+
+  const setFrequency: CivSession['setFrequency'] = async (hz, options) => {
+    const session = sessionRef.current
+    if (!session || statusRef.current !== 'open') throw new Error('電台尚未連線')
+    const result = await session.setFrequency(hz, options)
+    if (aliveRef.current && result.status === 'sent') setFrequencyHz(result.hz)
+    return result
+  }
+
+  const tuneHz = async (hz: number) => {
+    const result = await setFrequency(hz, { immediate: true })
+    if (result.status === 'unchanged') throw new Error('頻率超出可設定範圍')
+  }
+
+  const setMode = async (next: RadioMode) => {
+    const session = sessionRef.current
+    if (!session || statusRef.current !== 'open') throw new Error('電台尚未連線')
+    await session.setMode(next)
+    if (aliveRef.current) {
+      setModeState(next)
+      setFault(null)
+    }
+  }
+
+  const requireSession = () => {
+    const session = sessionRef.current
+    if (!session || statusRef.current !== 'open') throw new Error('電台尚未連線')
+    return session
+  }
+
+  const readFrequency = async () => {
+    const session = requireSession()
+    const hz = await session.readFrequency()
+    if (aliveRef.current) setFrequencyHz(hz)
+  }
+
+  const readMode = async () => {
+    const session = requireSession()
+    const next = await session.readMode()
+    if (aliveRef.current) setModeState(next)
+  }
+
+  const sync = async () => {
+    await readFrequency()
+    await readMode()
+    if (aliveRef.current) setFault(null)
+  }
+
+  const control = async (action: (session: CivSession) => Promise<void>) => {
+    const session = requireSession()
+    await action(session)
+    if (aliveRef.current) setFault(null)
+  }
+
+  const readSMeter = () => requireSession().readSMeter()
+  const readSwr = () => requireSession().readSwr()
+  const readPoMeter = () => requireSession().readPoMeter()
+  const readAlcMeter = () => requireSession().readAlcMeter()
+  const setAfGain = (percent: number) => control((session) => session.setAfGain(percent))
+  const setRfGain = (percent: number) => control((session) => session.setRfGain(percent))
+  const setSquelch = (percent: number) => control((session) => session.setSquelch(percent))
+  const setRfPower = (percent: number) => control((session) => session.setRfPower(percent))
+  const setPreamp = (level: PreampLevel) => control((session) => session.setPreamp(level))
+  const setAttenuator = (on: boolean) => control((session) => session.setAttenuator(on))
+  const setNb = (on: boolean) => control((session) => session.setNb(on))
+  const setNr = (on: boolean) => control((session) => session.setNr(on))
+  const selectVfo = (vfo: 'A' | 'B') => control((session) => session.selectVfo(vfo))
+  const swapVfo = () => control((session) => session.swapVfo())
+  const setSplit = (on: boolean) => control((session) => session.setSplit(on))
+  const setRitEnabled = (on: boolean) => control((session) => session.setRitEnabled(on))
+  const setRitOffset = (hz: number) => control((session) => session.setRitOffset(hz))
+  const setFilter = (modeByte: number, filter: FilterSlot) => control((session) => session.setFilter(modeByte, filter))
+  const setAgc = (speed: AgcSpeed) => control((session) => session.setAgc(speed))
+  const setDuplex = (dir: Duplex) => control((session) => session.setDuplex(dir))
+  const setToneEnabled = (on: boolean) => control((session) => session.setToneEnabled(on))
+  const setToneFreq = (hz10: number) => control((session) => session.setToneFreq(hz10))
+  const sendCwMessage = (text: string) => control((session) => session.sendCwMessage(text))
+  const setPtt = async (tx: boolean) => {
+    const session = sessionRef.current
+    if (!session || statusRef.current !== 'open') {
+      if (!tx) return
+      throw new Error('電台尚未連線')
+    }
+    await session.setPtt(tx)
+  }
+
+  return {
+    native,
+    transport,
+    supported,
+    status,
+    picking,
+    label,
+    fault,
+    setFault,
+    baudRate,
+    setBaudRate: (next) => {
+      if (isIc705BaudRate(next)) setBaudRate(next)
+    },
+    addressText,
+    setAddressText,
+    frequencyHz,
+    mode,
+    connect,
+    disconnect,
+    setFrequency,
+    tuneHz,
+    setMode,
+    sync,
+    readFrequency,
+    readMode,
+    readSMeter,
+    readSwr,
+    readPoMeter,
+    readAlcMeter,
+    setAfGain,
+    setRfGain,
+    setSquelch,
+    setRfPower,
+    setPreamp,
+    setAttenuator,
+    setNb,
+    setNr,
+    selectVfo,
+    swapVfo,
+    setSplit,
+    setRitEnabled,
+    setRitOffset,
+    setFilter,
+    setAgc,
+    setDuplex,
+    setToneEnabled,
+    setToneFreq,
+    sendCwMessage,
+    setPtt,
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : '未知錯誤'
+}
