@@ -1,5 +1,6 @@
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core'
 import { BluetoothSerial, type BluetoothDevice as SppDevice } from '@e-is/capacitor-bluetooth-serial'
+import { UsbCiv } from '../plugins/androidUsbRadio.ts'
 
 /** IC-705 出廠 CI-V 地址。控制器地址固定為 E0。 */
 export const DEFAULT_IC705_ADDRESS = 0xa4
@@ -22,7 +23,7 @@ export type FilterSlot = 1 | 2 | 3
 
 export type MeterReading = { raw: number }
 
-export type CivTransport = 'web-serial' | 'bluetooth-spp'
+export type CivTransport = 'web-serial' | 'bluetooth-spp' | 'usb-otg'
 
 const CONTROLLER_ADDRESS = 0xe0
 const PREAMBLE = [0xfe, 0xfe]
@@ -292,9 +293,12 @@ export async function openIc705(options: {
   baudRate: number
   civAddress: number
   onDisconnect?: (message: string) => void
+  link?: 'web' | 'bluetooth' | 'usb'
+  portIndex?: number
 }): Promise<CivSession> {
   assertAddress(options.civAddress)
-  if (Capacitor.isNativePlatform()) return openBluetooth(options)
+  if (options.link === 'usb') return openUsb(options)
+  if (options.link === 'bluetooth' || (options.link == null && Capacitor.isNativePlatform())) return openBluetooth(options)
   return openWebSerial(options)
 }
 
@@ -408,6 +412,93 @@ async function openWebSerial(options: {
     throw error
   }
   return session
+}
+
+async function openUsb(options: {
+  baudRate: number
+  civAddress: number
+  onDisconnect?: (message: string) => void
+  portIndex?: number
+}): Promise<CivSession> {
+  if (!Capacitor.isNativePlatform()) throw new Error('USB OTG 只在 Android App 提供')
+  const portIndex = options.portIndex === 1 ? 1 : 0
+  let settled = false
+  let remoteNotified = false
+  let clearPending = () => {}
+  let dataHandle: PluginListenerHandle | null = null
+  let disconnectHandle: PluginListenerHandle | null = null
+  let closeSession: () => Promise<void> = () => shutdown('local', '')
+
+  const drop = (message: string) => {
+    if (remoteNotified) return
+    remoteNotified = true
+    void closeSession().finally(() => {
+      options.onDisconnect?.(message)
+    })
+  }
+
+  const unload = () => {
+    void closeSession()
+  }
+  window.addEventListener('beforeunload', unload)
+
+  async function shutdown(reason: 'local' | 'remote', message: string): Promise<void> {
+    if (settled) return
+    settled = true
+    window.removeEventListener('beforeunload', unload)
+    await settle(async () => {
+      await dataHandle?.remove()
+    })
+    await settle(async () => {
+      await disconnectHandle?.remove()
+    })
+    dataHandle = null
+    disconnectHandle = null
+    clearPending()
+    await settle(() => UsbCiv.disconnect())
+    if (reason === 'remote') options.onDisconnect?.(message)
+  }
+
+  const session = bindSession(options, 'usb-otg', `USB OTG · Port ${portIndex}`, options.baudRate, async (bytes) => {
+    if (settled) throw new Error('USB 電台已斷開')
+    await UsbCiv.write({ hex: bytesToHex(bytes) })
+  }, async () => {
+    await shutdown('local', '')
+  })
+  clearPending = session.discardPending
+  closeSession = () => session.close()
+  try {
+    dataHandle = await UsbCiv.addListener('usbData', (event) => {
+      if (settled || !event.hex) return
+      session.pushRx(hexToBytes(event.hex))
+    })
+    disconnectHandle = await UsbCiv.addListener('usbDisconnected', (event) => {
+      drop(event.message || 'USB 裝置已拔除')
+    })
+    const opened = await UsbCiv.connect({ portIndex, baudRate: options.baudRate })
+    session.label = `USB OTG · Port ${opened.portIndex}`
+  } catch (error) {
+    await shutdown('local', '')
+    throw error
+  }
+  return session
+}
+
+function bytesToHex(bytes: ArrayLike<number>): string {
+  let hex = ''
+  for (let index = 0; index < bytes.length; index += 1) {
+    hex += (bytes[index] & 0xff).toString(16).padStart(2, '0')
+  }
+  return hex
+}
+
+function hexToBytes(hex: string): number[] {
+  const clean = hex.replace(/\s+/g, '')
+  const bytes: number[] = []
+  for (let index = 0; index + 1 < clean.length; index += 2) {
+    bytes.push(Number.parseInt(clean.slice(index, index + 2), 16))
+  }
+  return bytes
 }
 
 async function openBluetooth(options: {

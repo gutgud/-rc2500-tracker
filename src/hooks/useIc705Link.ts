@@ -36,7 +36,11 @@ export type Ic705Link = {
   setAddressText: (value: string) => void
   frequencyHz: number | null
   mode: RadioMode | null
+  activeTransport: CivTransport | 'none'
+  usbPortIndex: 0 | 1
+  setUsbPortIndex: (index: 0 | 1) => void
   connect: () => Promise<void>
+  connectUsb: () => Promise<void>
   disconnect: () => Promise<void>
   setFrequency: CivSession['setFrequency']
   tuneHz: (hz: number) => Promise<void>
@@ -82,6 +86,8 @@ export function useIc705Link(): Ic705Link {
   const [addressText, setAddressText] = useState('A4')
   const [frequencyHz, setFrequencyHz] = useState<number | null>(null)
   const [mode, setModeState] = useState<RadioMode | null>(null)
+  const [activeTransport, setActiveTransport] = useState<CivTransport | 'none'>('none')
+  const [usbPortIndex, setUsbPortIndex] = useState<0 | 1>(0)
   const sessionRef = useRef<CivSession | null>(null)
   const statusRef = useRef<Ic705Status>('idle')
   const aliveRef = useRef(true)
@@ -96,9 +102,19 @@ export function useIc705Link(): Ic705Link {
     }
   }, [])
 
-  const connect = async () => {
+  const connect = () => openLink(native ? 'bluetooth' : 'web')
+
+  const connectUsb = () => {
+    if (!native) {
+      setFault('USB OTG 只在 Android App 提供')
+      return Promise.resolve()
+    }
+    return openLink('usb')
+  }
+
+  const openLink = async (link: 'web' | 'bluetooth' | 'usb') => {
     if (picking || statusRef.current === 'open') return
-    if (!supported) {
+    if (link !== 'usb' && !supported) {
       setFault(native ? '這台裝置無法使用藍牙串口' : '這個瀏覽器沒有 Web Serial，請改用 Chrome 或 Edge')
       return
     }
@@ -114,12 +130,15 @@ export function useIc705Link(): Ic705Link {
       const session = await openIc705({
         baudRate,
         civAddress,
+        link,
+        portIndex: usbPortIndex,
         onDisconnect: (message) => {
           if (!aliveRef.current || opened.current == null || sessionRef.current !== opened.current) return
           sessionRef.current = null
           statusRef.current = 'idle'
           setStatus('idle')
           setLabel(null)
+          setActiveTransport('none')
           setFrequencyHz(null)
           setModeState(null)
           setFault(message)
@@ -133,12 +152,13 @@ export function useIc705Link(): Ic705Link {
       sessionRef.current = session
       statusRef.current = 'open'
       setLabel(session.label)
+      setActiveTransport(session.transport)
       setStatus('open')
       setFault(null)
     } catch (error) {
       if (!aliveRef.current) return
       if (isCivSelectionCancelled(error)) {
-        setFault(native ? '已取消選擇藍牙電台' : '已取消選擇串口')
+        setFault(link === 'usb' ? '已取消 USB 權限' : native ? '已取消選擇藍牙電台' : '已取消選擇串口')
         return
       }
       setFault(`連線失敗：${errorText(error)}`)
@@ -153,6 +173,7 @@ export function useIc705Link(): Ic705Link {
     statusRef.current = 'idle'
     setStatus('idle')
     setLabel(null)
+    setActiveTransport('none')
     setFrequencyHz(null)
     setModeState(null)
     setPicking(false)
@@ -265,7 +286,11 @@ export function useIc705Link(): Ic705Link {
     setAddressText,
     frequencyHz,
     mode,
+    activeTransport,
+    usbPortIndex,
+    setUsbPortIndex,
     connect,
+    connectUsb,
     disconnect,
     setFrequency,
     tuneHz,

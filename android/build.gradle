@@ -21,6 +21,21 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        maven { url 'https://jitpack.io' }
+    }
+}
+
+// AGP 9 拒絕 proguard-android.txt。第三方外掛仍會在評估階段呼叫它，這裡改導向 optimize 版本。
+subprojects { sub ->
+    ['com.android.application', 'com.android.library'].each { pluginId ->
+        sub.pluginManager.withPlugin(pluginId) {
+            def androidExt = sub.extensions.findByName('android')
+            if (androidExt == null) return
+            androidExt.metaClass.getDefaultProguardFile = { String name ->
+                def normalized = name == 'proguard-android.txt' ? 'proguard-android-optimize.txt' : name
+                return androidExt.getClass().getMethod('getDefaultProguardFile', String).invoke(androidExt, normalized)
+            }
+        }
     }
 }
 

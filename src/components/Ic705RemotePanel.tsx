@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Capacitor } from '@capacitor/core'
 import type { Ic705Link } from '../hooks/useIc705Link.ts'
+import { UsbAudioBridge } from '../plugins/androidUsbRadio.ts'
 import { formatFrequencyMhz } from '../utils/doppler.ts'
 import { radioModeByte, sMeterLabel, swrFromMeter, type AgcSpeed, type Duplex, type FilterSlot, type MeterReading, type PreampLevel, type RadioMode } from '../utils/icomCiv.ts'
 import { Ic705ConnectionBar } from './Ic705ConnectionBar.tsx'
@@ -155,6 +157,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   const stopTxRef = useRef(async () => {})
   const stopMonitorRef = useRef(() => {})
   const flushLevelsRef = useRef(() => {})
+  const nativeUsbAudioRef = useRef(false)
 
   if (!isConnected && (holding || latched || transmitting || vfo != null || splitOn || preamp !== 0 || att || nb || nr || sMeterRaw !== null || swrRaw !== null || ritOn || ritHz !== 0 || filter !== 1 || agc !== 'MID' || duplex !== 'SIMPLEX' || toneOn || poMeter != null)) {
     setHolding(false)
@@ -264,6 +267,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
         audio.pause()
         audio.srcObject = null
       }
+      if (nativeUsbAudioRef.current) await UsbAudioBridge.stopTxAudio()
     } finally {
       try {
         await setPttRef.current(false)
@@ -413,7 +417,8 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
         return
       }
       try {
-        await routeTxMic(gen)
+        if (nativeUsbAudioRef.current) await UsbAudioBridge.startTxAudio()
+        else await routeTxMic(gen)
       } catch (error) {
         if (!unmountedRef.current && gen === txGenRef.current) {
           setAudioNote(error instanceof Error ? error.message : '咪高峰路由失敗')
@@ -457,6 +462,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
     connectedRef.current = isConnected
     latchedRef.current = latched
     isTransmittingRef.current = transmitting || pttDesiredRef.current
+    nativeUsbAudioRef.current = Capacitor.getPlatform() === 'android' && radio.activeTransport === 'usb-otg'
     monitorWantedRef.current = monitorOn
     monitorVolumeRef.current = monitorVolume
     devicesRef.current = { rx: rxInputId, speaker: speakerId, mic: micId, tx: txOutputId }
@@ -653,6 +659,10 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
 
   useEffect(() => {
     if (isConnected) return
+    if (Capacitor.getPlatform() === 'android') {
+      void UsbAudioBridge.stopMonitor().catch(() => {})
+      void UsbAudioBridge.stopTxAudio().catch(() => {})
+    }
     if (!pointerDownRef.current && !latchedRef.current && !pttDesiredRef.current && txAudioRef.current == null && txStreamRef.current == null) return
     latchedRef.current = false
     void stopTxRef.current()
@@ -824,6 +834,18 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   }
 
   const toggleMonitor = () => {
+    if (nativeUsbAudioRef.current) {
+      const next = !monitorOn
+      monitorWantedRef.current = next
+      setMonitorOn(next)
+      setAudioNote(null)
+      if (!next) {
+        void UsbAudioBridge.stopMonitor()
+        return
+      }
+      void UsbAudioBridge.startMonitor({ volume: monitorVolumeRef.current / 100 }).catch(failMonitor)
+      return
+    }
     const next = !monitorOn
     if (next) {
       const blocked = monitorFeedback(devicesRef.current.rx, devicesRef.current.speaker, catalogRef.current)
@@ -853,6 +875,31 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   }
 
   const scanAudio = async () => {
+    if (nativeUsbAudioRef.current) {
+      setScanning(true)
+      setAudioNote(null)
+      try {
+        const found = await UsbAudioBridge.getAudioDevices()
+        if (found.usbInput && found.builtinSpeaker) {
+          monitorWantedRef.current = true
+          setMonitorOn(true)
+          await UsbAudioBridge.startMonitor({ volume: monitorVolumeRef.current / 100 })
+          setAudioNote(found.usbOutput && found.builtinMic ? null : '已開啟手機喇叭監聽。發射前還需要手機咪與 USB 音訊輸出。')
+        } else {
+          monitorWantedRef.current = false
+          setMonitorOn(false)
+          await UsbAudioBridge.stopMonitor()
+          setAudioNote('為防止音訊迴授（Feedback），電台接收輸入必須為 USB Audio CODEC')
+        }
+      } catch (error) {
+        monitorWantedRef.current = false
+        setMonitorOn(false)
+        setAudioNote(error instanceof Error ? error.message : '無法掃描 USB 音訊')
+      } finally {
+        setScanning(false)
+      }
+      return
+    }
     const media = navigator.mediaDevices
     if (!media?.enumerateDevices || !media.getUserMedia) {
       setAudioNote('這個環境不能列舉音訊裝置')
@@ -953,6 +1000,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
 
   const pttHot = holding || latched || transmitting
   const preampLabel = preamp === 0 ? 'OFF' : preamp === 1 ? 'P1' : 'P2'
+  const androidUsbAudio = Capacitor.getPlatform() === 'android' && radio.activeTransport === 'usb-otg'
 
   return (
     <div className="min-h-0 flex-1 overflow-auto px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" data-testid="ic705-remote">
@@ -1409,9 +1457,50 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
         </div>
 
         <div className="grid content-start gap-3 lg:col-span-4" data-testid="ic705-col-right">
-        <Block title="電腦 USB 雙向音訊與 PTT" testId="ic705-audio">
+        <Block title={androidUsbAudio ? '手機 USB 音訊與 PTT' : '電腦 USB 雙向音訊與 PTT'} testId="ic705-audio">
+          {androidUsbAudio ? (
+            <>
+              <p className="mt-2 text-[11px] leading-4 text-radar-dim">
+                監聽從 IC-705 USB 音訊送到手機喇叭。發射時先切斷喇叭，再把手機咪送到電台 USB 輸出。
+              </p>
+              <button type="button" className={`mt-3 min-h-12 ${buttonClass}`} data-testid="ic705-audio-scan" disabled={scanning || transmitting} onClick={() => void scanAudio()}>
+                {scanning ? '掃描中…' : '掃描 USB 音訊裝置'}
+              </button>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <label className={`flex min-h-12 items-center gap-2 text-sm font-medium ${monitorOn ? 'text-radar-green' : 'text-radar-ink'}`}>
+                  <input type="checkbox" className="accent-radar-green" data-testid="ic705-monitor" checked={monitorOn} disabled={transmitting} onChange={toggleMonitor} />
+                  手機喇叭監聽
+                </label>
+              </div>
+              <label className="mt-2 block text-[11px] text-radar-dim">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span>監聽音量</span>
+                  <span className="font-mono text-sm text-radar-ink tabular-nums">{monitorVolume}%</span>
+                </span>
+                <input
+                  type="range"
+                  className="mt-1 h-11 w-full cursor-pointer accent-radar-green"
+                  min={0}
+                  max={100}
+                  step={1}
+                  aria-label="監聽音量"
+                  data-testid="ic705-monitor-volume"
+                  value={monitorVolume}
+                  onChange={(event) => {
+                    const next = Number(event.target.value)
+                    monitorVolumeRef.current = next
+                    setMonitorVolume(next)
+                    void UsbAudioBridge.setMonitorVolume({ volume: next / 100 }).catch(() => {})
+                  }}
+                />
+              </label>
+            </>
+          ) : (
+            <>
           <p className="mt-2 text-[11px] leading-4 text-radar-dim">
-            {canRouteAudio
+            {Capacitor.getPlatform() === 'android'
+              ? '藍牙連線只送 CI-V。要用手機喇叭與咪高峰，請改用 USB OTG 連線。'
+              : canRouteAudio
               ? '監聽從電台接收輸入送到 Mac 喇叭，並關閉回音消除。發射時先切斷喇叭；咪高峰必須成功切到電台發射輸出才會播放。'
               : '此瀏覽器不能指定音訊輸出。按住發射只送 CI-V PTT，不會把咪高峰播到 Mac 喇叭。'}
           </p>
@@ -1480,6 +1569,8 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
               }}
             />
           </label>
+            </>
+          )}
           {audioNote ? <p className="mt-2 text-[11px] leading-4 text-radar-amber" data-testid="ic705-audio-note">{audioNote}</p> : null}
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
             <button
