@@ -33,6 +33,8 @@ export type Ft8DecodeResult = {
   dt: number
   freqHz: number
   message: string
+  /** 本台發射紀錄（列表琥珀色；不參與 Auto Seq）。 */
+  isTx?: boolean
 }
 
 /** 標準化訊息字串：去多餘空白並轉大寫，供同週期去重鍵值。 */
