@@ -111,7 +111,7 @@ export function Ic705Panel({
       <div className="mt-2">
         <Ic705ConnectionBar radio={radio} />
       </div>
-      {dopplerPush ? null : <p className="mt-2 text-[11px] leading-4 text-radar-dim">IC-705 操作模式中，衛星多普勒不會改寫電台頻率。</p>}
+      {dopplerPush ? null : <p className="mt-2 text-[11px] leading-4 text-radar-dim">「電台／FT8」模式中，衛星多普勒不會改寫電台頻率。</p>}
 
       <label className={`mt-3 flex items-center gap-2 text-sm font-medium ${autoTrack ? 'text-radar-green' : 'text-radar-ink'}`}>
         <input
