@@ -5,6 +5,7 @@ import type { Ic705Link } from '../hooks/useIc705Link.ts'
 import { UsbAudioBridge } from '../plugins/androidUsbRadio.ts'
 import { formatFrequencyMhz } from '../utils/doppler.ts'
 import { radioModeByte, sMeterLabel, swrFromMeter, type AgcSpeed, type Duplex, type FilterSlot, type MeterReading, type PreampLevel, type RadioMode } from '../utils/icomCiv.ts'
+import { enforceRawAudioTracks, rawAudioMediaConstraints } from '../utils/rawAudioConstraints.ts'
 import { Ic705ConnectionBar } from './Ic705ConnectionBar.tsx'
 import { buttonClass, buttonDangerClass, buttonOnClass, buttonPrimaryClass, fieldClass } from './ui.ts'
 
@@ -312,15 +313,8 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
     }
 
     const micId = devicesRef.current.mic
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        ...(micId ? { deviceId: { exact: micId } } : {}),
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-      video: false,
-    })
+    const stream = await navigator.mediaDevices.getUserMedia(rawAudioMediaConstraints(micId || undefined))
+    await enforceRawAudioTracks(stream)
     if (gen !== txGenRef.current) {
       stream.getTracks().forEach((track) => track.stop())
       return
@@ -810,15 +804,8 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
     if (blocked) throw new Error(blocked)
     if (!speaker) throw new Error('請先選擇 Mac 播放喇叭')
     if (!audioSinkSupported()) throw new Error('此瀏覽器不能指定喇叭輸出')
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: { exact: rxId },
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-      video: false,
-    })
+    const stream = await navigator.mediaDevices.getUserMedia(rawAudioMediaConstraints(rxId))
+    await enforceRawAudioTracks(stream)
     const audio = new Audio() as RoutedAudio
     audio.autoplay = false
     audio.muted = true
@@ -925,7 +912,8 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
     setAudioNote(null)
     const epoch = ++audioEpochRef.current
     try {
-      const temp = await media.getUserMedia({ audio: true })
+      const temp = await media.getUserMedia(rawAudioMediaConstraints())
+      await enforceRawAudioTracks(temp)
       temp.getTracks().forEach((track) => track.stop())
       if (epoch !== audioEpochRef.current) return
       const found = await media.enumerateDevices()
