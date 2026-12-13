@@ -7,9 +7,11 @@ import {
   FT8_AUTO_SEQ_KEY,
   formatFt8Report,
   loadQsoLog,
+  mergeFt8ActivityList,
   parseDirectedToMe,
   parseDxFromCq,
   pickStrongestDirected,
+  resolveClickReply,
   saveQsoLog,
   slotParityFromUtcHms,
   type AutoSeqStatus,
@@ -48,6 +50,7 @@ const GRID_KEY = 'rc2500.ft8.grid'
 const BAND_KEY = 'rc2500.ft8.bandMhz'
 const WATERFALL_ROWS = 120
 const WATERFALL_COLS = 400
+const MAX_ACTIVITY_ROWS = 200
 /** WSJT-X Tx 索引：Tx1=0 … Tx6(CQ)=5 */
 const TX_CQ = 5
 const TX_REPORT = 1
@@ -142,6 +145,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
   const [inputLevelDb, setInputLevelDb] = useState(-80)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const decodeListRef = useRef<HTMLDivElement | null>(null)
   const waterfallRef = useRef<Uint8ClampedArray[]>([])
   const recorderRef = useRef<Ft8RxSlotRecorder | null>(null)
   const stopTxAudioRef = useRef<(() => void) | null>(null)
@@ -273,14 +277,30 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     setNote(`QSO 已記錄：${entry.dxCall}${entry.dxGrid ? ` @ ${entry.dxGrid}` : ''} · ${reason}`)
   }
 
+  const scrollActivityToBottom = () => {
+    window.requestAnimationFrame(() => {
+      const el = decodeListRef.current
+      if (!el) return
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    })
+  }
+
+  const appendActivity = (incoming: Ft8Decode[]) => {
+    if (incoming.length === 0) return
+    setDecodes((prev) => mergeFt8ActivityList(prev, incoming, MAX_ACTIVITY_ROWS))
+    scrollActivityToBottom()
+  }
+
   processAutoSeqRef.current = (found: Ft8Decode[]) => {
-    if (!autoSeqRef.current || !enableTxRef.current || found.length === 0) return
+    // 本台 TX 列不參與 Auto Seq
+    const rxFound = found.filter((item) => !item.isTx)
+    if (!autoSeqRef.current || !enableTxRef.current || rxFound.length === 0) return
     const my = callsignRef.current.trim().toUpperCase()
     if (!my) return
 
     // a) 呼叫 CQ 時收到對方回覆網格 → 鎖定最強一站，改 Tx2
     if (!qsoLockedRef.current && txIndexRef.current === TX_CQ) {
-      const hit = pickStrongestDirected(found, my, ['grid'])
+      const hit = pickStrongestDirected(rxFound, my, ['grid'])
       if (!hit) return
       const sent = formatFt8Report(hit.decode.snrDb)
       qsoLockedRef.current = true
@@ -303,7 +323,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     if (!dx) return
 
     // 只處理鎖定對象、且指向本台的訊息
-    const directedHits = found
+    const directedHits = rxFound
       .map((decode) => {
         const directed = parseDirectedToMe(decode.message, my)
         if (!directed || directed.dxCall !== dx) return null
@@ -369,8 +389,13 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     recorderRef.current = recorder
     recorder.onDecode = (found, slotStartMs) => {
       if (found.length === 0) return
-      const stamped = found.map((item) => ({ ...item, utc: item.utc || formatFt8Utc(slotStartMs) }))
-      setDecodes((prev) => [...stamped, ...prev].slice(0, 200))
+      const stamped = found.map((item) => ({
+        ...item,
+        utc: item.utc || formatFt8Utc(slotStartMs),
+        isTx: false,
+      }))
+      // utc+message 合併去重；舊上新下
+      appendActivity(stamped)
       processAutoSeqRef.current(stamped)
     }
     recorder.onSpectrum = (bins) => {
@@ -484,13 +509,25 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     haltRef.current = false
     const sentIndex = txIndexRef.current
     const text = messagesRef.current[sentIndex] ?? messagesRef.current[TX_CQ] ?? 'CQ'
+    const utc = formatFt8Utc(slotStartMs)
+    // 仿 WSJT-X：本台發射立即寫入左邊列表（琥珀色／isTx）
+    appendActivity([
+      {
+        utc,
+        snrDb: 0,
+        dt: 0,
+        freqHz: txHzRef.current,
+        message: text,
+        isTx: true,
+      },
+    ])
     const tones = encodeFt8Message(text)
     const sampleRate = 48000
     const samples = synthesizeFt8Waveform(tones, txHzRef.current, sampleRate)
     const audioStopAt = slotStartMs + FT8_TX_DURATION_S * 1000
     const pttOffAt = slotStartMs + FT8_PTT_OFF_S * 1000
     setTransmitting(true)
-    setNote(`發射：${text} · 時隙 ${formatFt8Utc(slotStartMs)}`)
+    setNote(`發射：${text} · 時隙 ${utc}`)
     let completed = false
     try {
       await radio.setPtt(true)
@@ -570,13 +607,13 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
           )
           return
         }
-        setDecodes((prev) => {
-          const stamped = found.map((item) => ({
+        appendActivity(
+          found.map((item) => ({
             ...item,
-            utc: item.utc === 'TEST' ? formatFt8Utc(Date.now()) : item.utc,
-          }))
-          return [...stamped, ...prev].slice(0, 200)
-        })
+            utc: item.utc === 'TEST' ? formatFt8Utc(getSyncedNowMs()) : item.utc,
+            isTx: false,
+          })),
+        )
         setNote(
           `自我迴環成功（48k→12k=${stats.resampled12kSamples}）：${found.map((item) => item.message).join(' · ')}`,
         )
@@ -588,30 +625,50 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     })()
   }
 
-  const onDecodeDoubleClick = (item: Ft8Decode) => {
-    const cq = parseDxFromCq(item.message)
-    if (!cq) return
-    setDxCall(cq.call)
-    setDxGrid(cq.grid)
-    setRcvdReport('')
-    setReport('+00')
-    setTxIndex(TX_GRID_REPLY)
+  /** 單擊左邊接收紀錄 → 鎖定對方、選 Tx、對側時隙、開 Auto Seq＋Enable TX。 */
+  const handleSelectStationToReply = (item: Ft8Decode) => {
+    if (item.isTx) return
+    const my = callsign.trim().toUpperCase()
+    const plan = resolveClickReply(item, my)
+    if (!plan) {
+      setNote('無法從該訊息解析回覆對象')
+      return
+    }
+    if (!connected) {
+      setNote('請先連線電台後再啟用發射')
+    }
+    setDxCall(plan.dxCall)
+    if (plan.dxGrid) setDxGrid(plan.dxGrid)
+    setReport(plan.report)
+    setRcvdReport(plan.rcvdReport)
+    setTxIndex(plan.txIndex)
     qsoLockedRef.current = true
     sentRr73Ref.current = false
     awaitTx5CompleteRef.current = false
+    setAutoSeq(true)
+    autoSeqRef.current = true
     setAutoSeqStatus('in_progress')
     const theirParity = slotParityFromUtcHms(item.utc)
     const replyEven = theirParity ? theirParity !== 'even' : slotParity !== 'even'
     setTxEven(replyEven)
     setRxHz(Math.round(item.freqHz))
-    if (!holdTx) setTxHz(Math.round(item.freqHz))
-    setNote(
-      `已帶入 ${cq.call}${cq.grid ? ` @ ${cq.grid}` : ''} → Tx1，對側${replyEven ? '偶數' : '奇數'}時隙；按 Enable TX 一鍵啟動`,
-    )
+    if (!holdTxRef.current) setTxHz(Math.round(item.freqHz))
+    haltRef.current = false
+    lastTxSlotIndexRef.current = null
+    if (connected) {
+      setEnableTx(true)
+      enableTxRef.current = true
+      setNote(
+        `${plan.note} · 對側${replyEven ? '偶數' : '奇數'}時隙 · Auto Seq 進行中 · ${plan.dxCall}`,
+      )
+    } else {
+      setNote(`${plan.note} · 已填入 ${plan.dxCall}（請連線後按 Enable TX）`)
+    }
   }
 
   const myCall = callsign.trim().toUpperCase()
   const txLabels = ['Tx1 回覆網格', 'Tx2 報告', 'Tx3 R報告', 'Tx4 RR73', 'Tx5 73', 'Tx6 CQ']
+  const selectedDx = dxCall.trim().toUpperCase()
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="ft8-panel">
@@ -764,27 +821,53 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
                   {selfTesting ? '測試中…' : '測試解碼（自我迴環）'}
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-radar-dim">雙擊 CQ 帶入對方、選 Tx1、切至對側奇偶時隙；再按 Enable TX。同週期相同訊息已去重（留最高 SNR）。</p>
-              <div className="mt-2 max-h-80 overflow-auto font-mono text-[11px]">
-                <div className="sticky top-0 grid grid-cols-[64px_40px_48px_56px_1fr] gap-1 border-b border-radar-line bg-radar-surface px-1 py-1 text-radar-dim">
+              <p className="mt-1 text-[11px] text-radar-dim">
+                單擊接收列即可鎖定對方並啟用 Auto Seq＋Enable TX；本台發射以琥珀色標示。同週期 utc+message 去重（留最高 SNR）。
+              </p>
+              <div ref={decodeListRef} className="mt-2 max-h-80 overflow-auto font-mono text-[11px]" data-testid="ft8-activity-scroll">
+                <div className="sticky top-0 z-10 grid grid-cols-[64px_40px_48px_56px_1fr] gap-1 border-b border-radar-line bg-radar-surface px-1 py-1 text-radar-dim">
                   <span>UTC</span><span>dB</span><span>DT</span><span>Freq</span><span>Message</span>
                 </div>
                 {decodes.length === 0 ? (
                   <p className="px-1 py-3 text-radar-dim">尚無解碼（純 TS 解碼器已就緒，等待訊號或按自我迴環測試）</p>
                 ) : (
                   decodes.map((item, index) => {
-                    const isCq = /\bCQ\b/.test(item.message)
-                    const mentionsMe = myCall && item.message.toUpperCase().includes(myCall)
+                    const isTx = item.isTx === true
+                    const isCq = !isTx && /\bCQ\b/.test(item.message)
+                    const mentionsMe = !isTx && myCall && item.message.toUpperCase().includes(myCall)
+                    const cqCall = !isTx ? parseDxFromCq(item.message)?.call : undefined
+                    const directedDx = !isTx ? parseDirectedToMe(item.message, myCall)?.dxCall : undefined
+                    const otherSender = !isTx
+                      ? (() => {
+                          const parts = item.message.trim().toUpperCase().split(/\s+/)
+                          return parts.length >= 2 && parts[0] !== 'CQ' ? parts[1] : undefined
+                        })()
+                      : undefined
+                    const rowDx = cqCall || directedDx || otherSender || ''
+                    const isSelected = Boolean(selectedDx && rowDx === selectedDx)
+                    const tone = isTx
+                      ? 'bg-radar-amber/25 text-radar-amber'
+                      : isSelected
+                        ? 'bg-radar-green-soft text-radar-ink ring-1 ring-inset ring-radar-green'
+                        : isCq
+                          ? 'text-radar-green'
+                          : mentionsMe
+                            ? 'text-radar-red'
+                            : 'text-radar-ink'
                     return (
                       <button
-                        key={`${item.utc}-${item.freqHz}-${index}`}
+                        key={`${item.utc}_${item.message}_${isTx ? 'tx' : 'rx'}_${index}`}
                         type="button"
-                        className={`grid w-full grid-cols-[64px_40px_48px_56px_1fr] gap-1 px-1 py-1 text-left hover:bg-radar-hover ${isCq ? 'text-radar-green' : mentionsMe ? 'text-radar-red' : 'text-radar-ink'}`}
+                        className={`grid w-full grid-cols-[64px_40px_48px_56px_1fr] gap-1 px-1 py-1 text-left ${
+                          isTx ? tone : `cursor-pointer hover:bg-radar-hover ${tone}`
+                        }`}
                         data-testid={`ft8-decode-${index}`}
-                        onDoubleClick={() => onDecodeDoubleClick(item)}
+                        data-tx={isTx ? '1' : '0'}
+                        disabled={isTx}
+                        onClick={() => handleSelectStationToReply(item)}
                       >
                         <span>{item.utc}</span>
-                        <span>{item.snrDb}</span>
+                        <span>{isTx ? 'TX' : item.snrDb}</span>
                         <span>{item.dt.toFixed(1)}</span>
                         <span>{Math.round(item.freqHz)}</span>
                         <span className="truncate">{item.message}</span>

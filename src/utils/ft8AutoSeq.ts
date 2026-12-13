@@ -121,12 +121,158 @@ export function pickStrongestDirected(
 ): { decode: Ft8DecodeResult; directed: DirectedMessage } | null {
   let best: { decode: Ft8DecodeResult; directed: DirectedMessage } | null = null
   for (const decode of decodes) {
+    if (decode.isTx) continue
     const directed = parseDirectedToMe(decode.message, myCall)
     if (!directed) continue
     if (kinds && !kinds.includes(directed.kind)) continue
     if (!best || decode.snrDb > best.decode.snrDb) best = { decode, directed }
   }
   return best
+}
+
+/** React 列表合併鍵：utc + 標準化 Message。 */
+export function ft8ActivityKey(item: Pick<Ft8DecodeResult, 'utc' | 'message'>): string {
+  return `${item.utc}_${normalizeFt8Message(item.message)}`
+}
+
+/**
+ * 將新解碼／TX 合併進活動列表：舊在上、新在下；
+ * 同 utc+message 只留 snr 較高者（TX 列優先，不被 RX 覆蓋）。
+ */
+export function mergeFt8ActivityList(
+  prev: Ft8DecodeResult[],
+  incoming: Ft8DecodeResult[],
+  maxItems = 200,
+): Ft8DecodeResult[] {
+  const next = [...prev]
+  const indexByKey = new Map<string, number>()
+  for (let i = 0; i < next.length; i += 1) {
+    indexByKey.set(ft8ActivityKey(next[i]!), i)
+  }
+  for (const raw of incoming) {
+    const item: Ft8DecodeResult = {
+      ...raw,
+      message: normalizeFt8Message(raw.message),
+      isTx: raw.isTx === true,
+    }
+    if (!item.message) continue
+    const key = ft8ActivityKey(item)
+    const existingIdx = indexByKey.get(key)
+    if (existingIdx == null) {
+      indexByKey.set(key, next.length)
+      next.push(item)
+      continue
+    }
+    const existing = next[existingIdx]!
+    if (item.isTx) {
+      next[existingIdx] = item
+      continue
+    }
+    if (existing.isTx) continue
+    if (item.snrDb > existing.snrDb) next[existingIdx] = item
+  }
+  if (next.length <= maxItems) return next
+  return next.slice(next.length - maxItems)
+}
+
+export type ClickReplyPlan = {
+  dxCall: string
+  dxGrid: string
+  /** WSJT-X Tx 索引 0–4（Tx1–Tx5）。 */
+  txIndex: number
+  report: string
+  rcvdReport: string
+  note: string
+}
+
+/**
+ * 單擊左側接收紀錄 → 解析對方呼號與應回覆的 Tx 步驟。
+ * TX 列回傳 null。
+ */
+export function resolveClickReply(item: Ft8DecodeResult, myCall: string): ClickReplyPlan | null {
+  if (item.isTx) return null
+  const my = myCall.trim().toUpperCase()
+  if (!my) return null
+  const report = formatFt8Report(item.snrDb)
+  const cq = parseDxFromCq(item.message)
+  if (cq) {
+    return {
+      dxCall: cq.call,
+      dxGrid: cq.grid,
+      txIndex: 0,
+      report,
+      rcvdReport: '',
+      note: `單擊 CQ ${cq.call} → Tx1`,
+    }
+  }
+  const directed = parseDirectedToMe(item.message, my)
+  if (directed) {
+    switch (directed.kind) {
+      case 'grid':
+        return {
+          dxCall: directed.dxCall,
+          dxGrid: directed.grid,
+          txIndex: 1,
+          report,
+          rcvdReport: '',
+          note: `單擊網格回覆 ${directed.dxCall} → Tx2 ${report}`,
+        }
+      case 'report':
+        return {
+          dxCall: directed.dxCall,
+          dxGrid: '',
+          txIndex: 2,
+          report,
+          rcvdReport: directed.report,
+          note: `單擊報告 ${directed.report} → Tx3`,
+        }
+      case 'r_report':
+        return {
+          dxCall: directed.dxCall,
+          dxGrid: '',
+          txIndex: 3,
+          report,
+          rcvdReport: directed.report,
+          note: `單擊 R${directed.report} → Tx4 RR73`,
+        }
+      case 'rrr':
+      case 'rr73':
+        return {
+          dxCall: directed.dxCall,
+          dxGrid: '',
+          txIndex: 4,
+          report,
+          rcvdReport: '',
+          note: `單擊 ${directed.kind === 'rrr' ? 'RRR' : 'RR73'} → Tx5 73`,
+        }
+      case 'seventy_three':
+        return {
+          dxCall: directed.dxCall,
+          dxGrid: '',
+          txIndex: 4,
+          report,
+          rcvdReport: '',
+          note: `單擊 73 → Tx5`,
+        }
+      default:
+        break
+    }
+  }
+  // 其他通聯：TO FROM … → 鎖定發送方（第二個呼號），回 Tx1
+  const parts = normalizeFt8Message(item.message).split(' ')
+  if (parts.length >= 2 && parts[0] && parts[1] && parts[0] !== my) {
+    const dx = parts[1]
+    const grid = parts[2] && GRID_RE.test(parts[2]) ? parts[2].slice(0, 4) : ''
+    return {
+      dxCall: dx,
+      dxGrid: grid,
+      txIndex: 0,
+      report,
+      rcvdReport: '',
+      note: `單擊 ${parts[0]} ${dx} → 鎖定發送方 Tx1`,
+    }
+  }
+  return null
 }
 
 export function loadQsoLog(): Ft8QsoLogEntry[] {
