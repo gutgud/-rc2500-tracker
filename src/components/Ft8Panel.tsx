@@ -13,6 +13,7 @@ import {
   listFt8AudioDevices,
   pickUsbAudioCodec,
   playFt8Waveform,
+  selfTestDecode,
   synthesizeFt8Waveform,
   type Ft8Decode,
   type Ft8SlotParity,
@@ -79,6 +80,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
   const [slotElapsed, setSlotElapsed] = useState(0)
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [selfTesting, setSelfTesting] = useState(false)
   const [rxDeviceId, setRxDeviceId] = useState('')
   const [txDeviceId, setTxDeviceId] = useState('')
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([])
@@ -317,6 +319,29 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     if (!holdTx) setTxHz(clipped)
   }
 
+  const runSelfTest = () => {
+    setSelfTesting(true)
+    try {
+      const found = selfTestDecode('CQ VR2YIM OL72', txHz)
+      if (found.length === 0) {
+        setNote('自我迴環失敗：解碼器未找回 CQ VR2YIM OL72')
+        return
+      }
+      setDecodes((prev) => {
+        const stamped = found.map((item) => ({
+          ...item,
+          utc: item.utc === 'TEST' ? formatFt8Utc(Date.now()) : item.utc,
+        }))
+        return [...stamped, ...prev].slice(0, 200)
+      })
+      setNote(`純 TS 解碼器已就緒：自我迴環成功（${found.map((item) => item.message).join(' · ')}）`)
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : '自我迴環失敗')
+    } finally {
+      setSelfTesting(false)
+    }
+  }
+
   const onDecodeDoubleClick = (item: Ft8Decode) => {
     const cq = parseDxFromCq(item.message)
     if (!cq) return
@@ -421,14 +446,25 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
 
           <div className="grid gap-3 lg:grid-cols-2">
             <section className="rounded-md border border-radar-line bg-radar-surface/40 p-3" data-testid="ft8-rx-list">
-              <h2 className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">Band Activity / Rx Frequency</h2>
-              <p className="mt-1 text-[11px] text-radar-dim">雙擊 CQ 可帶入對方呼號準備回覆。正式解碼需掛載 ft8_lib WASM。</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">Band Activity / Rx Frequency</h2>
+                <button
+                  type="button"
+                  className={`min-h-9 px-2 ${buttonClass}`}
+                  data-testid="ft8-self-test"
+                  disabled={selfTesting}
+                  onClick={runSelfTest}
+                >
+                  {selfTesting ? '測試中…' : '測試解碼（自我迴環）'}
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-radar-dim">雙擊 CQ 可帶入對方呼號準備回覆。純 TS 解碼器已就緒（Web Worker，每 15 秒時隙 13.2s 自動解碼）。</p>
               <div className="mt-2 max-h-80 overflow-auto font-mono text-[11px]">
                 <div className="sticky top-0 grid grid-cols-[64px_40px_48px_56px_1fr] gap-1 border-b border-radar-line bg-radar-surface px-1 py-1 text-radar-dim">
                   <span>UTC</span><span>dB</span><span>DT</span><span>Freq</span><span>Message</span>
                 </div>
                 {decodes.length === 0 ? (
-                  <p className="px-1 py-3 text-radar-dim">尚無解碼（解碼器介面已就緒，等待 WASM／訊號）</p>
+                  <p className="px-1 py-3 text-radar-dim">尚無解碼（純 TS 解碼器已就緒，等待訊號或按自我迴環測試）</p>
                 ) : (
                   decodes.map((item, index) => {
                     const isCq = /\bCQ\b/.test(item.message)

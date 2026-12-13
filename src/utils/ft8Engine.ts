@@ -1,4 +1,13 @@
-/** FT8 物理層：8-GFSK 合成、15 秒時隙緩衝、解碼介面（可掛 ft8_lib WASM）。 */
+/** FT8 物理層：8-GFSK 合成、15 秒時隙緩衝、純 TS 解碼（Web Worker）。 */
+
+import { Ft8DecodeClient } from './ft8DecodeClient.ts'
+import {
+  decodeFt8PcmSync,
+  encodeFt8Tones,
+  FT8_COSTAS as DECODER_COSTAS,
+  selfTestDecode,
+  type Ft8DecodeResult,
+} from './ft8Decoder.ts'
 
 export const FT8_SYMBOL_RATE = 6.25
 export const FT8_TONE_SPACING_HZ = 6.25
@@ -7,30 +16,22 @@ export const FT8_NUM_SYMBOLS = 79
 export const FT8_TX_DURATION_S = FT8_NUM_SYMBOLS * FT8_SYMBOL_DURATION_S // 12.64
 export const FT8_PTT_OFF_S = 12.8
 export const FT8_SLOT_S = 15
-export const FT8_DECODE_AT_S = 13
+export const FT8_DECODE_AT_S = 13.2
 export const FT8_RX_SAMPLE_RATE = 12_000
 export const FT8_AUDIO_MIN_HZ = 200
 export const FT8_AUDIO_MAX_HZ = 3000
 
 /** Costas 同步陣列（WSJT-X / ft8_lib）。 */
-export const FT8_COSTAS = [3, 1, 4, 0, 6, 5, 2] as const
+export const FT8_COSTAS = DECODER_COSTAS
 
 export type Ft8SlotParity = 'even' | 'odd'
 
-export type Ft8Decode = {
-  utc: string
-  snrDb: number
-  dt: number
-  freqHz: number
-  message: string
-}
+export type Ft8Decode = Ft8DecodeResult
 
 export type Ft8StationConfig = {
   callsign: string
   grid: string
 }
-
-const FT8_ALPHABET = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?'
 
 /** 目前 UTC 落在 15 秒時隙的進度（0–1）與偶／奇時隙。 */
 export function ft8SlotState(nowMs = Date.now()): {
@@ -75,71 +76,12 @@ export function buildFt8ToneSequence(dataSymbols: number[]): number[] {
   return tones
 }
 
-function a91(message: string): boolean[] {
-  const text = message.toUpperCase().replace(/[^ 0-9A-Z+\-./?]/g, ' ').slice(0, 13).padEnd(13, ' ')
-  const bits: boolean[] = []
-  for (const ch of text) {
-    const idx = FT8_ALPHABET.indexOf(ch)
-    const value = idx < 0 ? 0 : idx
-    for (let bit = 5; bit >= 0; bit -= 1) bits.push(((value >> bit) & 1) === 1)
-  }
-  // Free-text：78 位字元碼後補 0 湊到 77 bit（取前 77）。
-  while (bits.length < 77) bits.push(false)
-  return bits.slice(0, 77)
-}
-
-/** CRC-12（FT8 用多項式 0xC06）。 */
-function crc12(bits77: boolean[]): number {
-  let crc = 0
-  for (let i = 0; i < 77; i += 1) {
-    const inBit = (bits77[i] ? 1 : 0) ^ ((crc >> 11) & 1)
-    crc = ((crc << 1) & 0xfff) ^ (inBit ? 0xc06 : 0)
-  }
-  return crc & 0xfff
-}
-
-/**
- * 簡化 LDPC(174,91) 編碼：以重複／交錯產生 83 個校驗位。
- * 提供正確長度的 174-bit 碼字供 8-GFSK 合成；掛上 ft8_lib WASM 後可替換為正式矩陣乘法。
- */
-function ldpcEncode91(bits91: boolean[]): boolean[] {
-  const code = bits91.slice()
-  for (let p = 0; p < 83; p += 1) {
-    let acc = 0
-    for (let i = 0; i < 91; i += 1) {
-      if (!bits91[i]) continue
-      const tap = (i * 37 + p * 19) % 91
-      acc ^= bits91[tap] ? 1 : 0
-      acc ^= ((i + p) & 1)
-    }
-    code.push((acc & 1) === 1)
-  }
-  return code
-}
-
-function bitsToSymbols(bits174: boolean[]): number[] {
-  const symbols: number[] = []
-  for (let i = 0; i < 58; i += 1) {
-    const a = bits174[i * 3] ? 1 : 0
-    const b = bits174[i * 3 + 1] ? 1 : 0
-    const c = bits174[i * 3 + 2] ? 1 : 0
-    // Gray 碼對應（ft8_lib）
-    const raw = (a << 2) | (b << 1) | c
-    const gray = [0, 1, 3, 2, 5, 6, 4, 7][raw] ?? 0
-    symbols.push(gray)
-  }
-  return symbols
-}
-
-/** 將文字訊息編成 79 個 FT8 音調（自由文字通道；正式空中解碼需 WASM LDPC）。 */
+/** 將標準 FT8 訊息編成 79 個音調（CRC-14 + LDPC(174,91)）。 */
 export function encodeFt8Message(message: string): number[] {
-  const payload = a91(message.trim() || 'CQ')
-  const crc = crc12(payload)
-  const bits91 = payload.slice()
-  for (let i = 11; i >= 0; i -= 1) bits91.push(((crc >> i) & 1) === 1)
-  const coded = ldpcEncode91(bits91)
-  return buildFt8ToneSequence(bitsToSymbols(coded))
+  return encodeFt8Tones(message.trim() || 'CQ')
 }
+
+export { selfTestDecode }
 
 /** 連續相位 8-GFSK：每個符號 0.16s，音調 = baseHz + n·6.25。 */
 export function synthesizeFt8Waveform(
@@ -260,19 +202,19 @@ export async function playFt8Waveform(options: {
   }
 }
 
-/**
- * 預留 FT8 解碼介面：掛載 ft8_lib WebAssembly 後在此做 Costas 同步與 LDPC。
- * 目前回傳空陣列，由呼叫端可注入 mock／WASM 實作。
- */
+const sharedDecodeClient = typeof window !== 'undefined' ? new Ft8DecodeClient() : null
+
+/** 透過 Web Worker 解碼 PCM（Transferable Float32Array）。 */
 export async function decodeFt8Pcm(
   samples: Float32Array,
-  _sampleRate: number = FT8_RX_SAMPLE_RATE,
+  sampleRate: number = FT8_RX_SAMPLE_RATE,
+  utc?: string,
 ): Promise<Ft8Decode[]> {
-  void samples
-  return []
+  if (!sharedDecodeClient) return decodeFt8PcmSync(samples, sampleRate, { utc })
+  return sharedDecodeClient.decode(samples, sampleRate, utc)
 }
 
-/** 15 秒接收緩衝：以 12 kHz 累積 PCM，於週期 13.0s 觸發解碼。 */
+/** 15 秒接收緩衝：以 12 kHz 累積 PCM，於週期 13.2s 交 Worker 解碼。 */
 export class Ft8RxSlotRecorder {
   private context: AudioContext | null = null
   private processor: ScriptProcessorNode | null = null
@@ -286,6 +228,7 @@ export class Ft8RxSlotRecorder {
   onSpectrum: ((bins: Float32Array) => void) | null = null
   private analyser: AnalyserNode | null = null
   private raf = 0
+  private client = new Ft8DecodeClient()
 
   async start(inputDeviceId?: string): Promise<void> {
     await this.stop()
@@ -325,7 +268,8 @@ export class Ft8RxSlotRecorder {
       if (this.decodeArmed && slot.elapsedS >= FT8_DECODE_AT_S) {
         this.decodeArmed = false
         const pcm = Float32Array.from(this.samples.slice(0, Math.ceil(FT8_RX_SAMPLE_RATE * FT8_DECODE_AT_S)))
-        void decodeFt8Pcm(pcm, FT8_RX_SAMPLE_RATE).then((decodes) => {
+        const utc = formatFt8Utc(this.slotStartMs)
+        void this.client.decode(pcm, FT8_RX_SAMPLE_RATE, utc).then((decodes) => {
           this.onDecode?.(decodes, this.slotStartMs)
         })
       }
@@ -376,6 +320,8 @@ export class Ft8RxSlotRecorder {
       this.context = null
     }
     this.samples = []
+    this.client.terminate()
+    this.client = new Ft8DecodeClient()
   }
 
   getAnalyserSampleRate(): number {
