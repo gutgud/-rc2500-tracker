@@ -16,10 +16,28 @@ import {
   type FilterSlot,
   type MeterReading,
   type PreampLevel,
+  type RadioModel,
   type RadioMode,
+  type TunerState,
 } from '../utils/icomCiv.ts'
 
 export type Ic705Status = 'idle' | 'open'
+
+const RADIO_MODEL_KEY = 'rc2500.radio.model'
+
+function loadRadioModel(): RadioModel {
+  try {
+    const saved = localStorage.getItem(RADIO_MODEL_KEY)
+    if (saved === 'IC-7300' || saved === 'IC-705') return saved
+  } catch {
+    // private mode
+  }
+  return 'IC-705'
+}
+
+function defaultAddress(model: RadioModel): string {
+  return model === 'IC-7300' ? '94' : 'A4'
+}
 
 export type Ic705Link = {
   native: boolean
@@ -30,6 +48,8 @@ export type Ic705Link = {
   label: string | null
   fault: string | null
   setFault: (message: string | null) => void
+  radioModel: RadioModel
+  setRadioModel: (model: RadioModel) => void
   baudRate: Ic705BaudRate
   setBaudRate: (baudRate: Ic705BaudRate) => void
   addressText: string
@@ -65,6 +85,7 @@ export type Ic705Link = {
   setSquelch: (percent: number) => Promise<void>
   setRfPower: (percent: number) => Promise<void>
   setPreamp: (level: PreampLevel) => Promise<void>
+  setTuner: (state: TunerState) => Promise<void>
   setAttenuator: (on: boolean) => Promise<void>
   setNb: (on: boolean) => Promise<void>
   setNr: (on: boolean) => Promise<void>
@@ -82,8 +103,9 @@ export function useIc705Link(): Ic705Link {
   const [picking, setPicking] = useState(false)
   const [label, setLabel] = useState<string | null>(null)
   const [fault, setFault] = useState<string | null>(null)
+  const [radioModel, setRadioModelState] = useState<RadioModel>(loadRadioModel)
   const [baudRate, setBaudRate] = useState<Ic705BaudRate>(DEFAULT_IC705_BAUD)
-  const [addressText, setAddressText] = useState('A4')
+  const [addressText, setAddressText] = useState(() => defaultAddress(loadRadioModel()))
   const [frequencyHz, setFrequencyHz] = useState<number | null>(null)
   const [mode, setModeState] = useState<RadioMode | null>(null)
   const [activeTransport, setActiveTransport] = useState<CivTransport | 'none'>('none')
@@ -103,6 +125,20 @@ export function useIc705Link(): Ic705Link {
   }, [])
 
   const connect = () => openLink(native ? 'bluetooth' : 'web')
+
+  const setRadioModel = (model: RadioModel) => {
+    if (model === radioModel) return
+    setRadioModelState(model)
+    try {
+      localStorage.setItem(RADIO_MODEL_KEY, model)
+    } catch {
+      // private mode
+    }
+    if (statusRef.current !== 'open') {
+      setAddressText(defaultAddress(model))
+      if (model === 'IC-7300') setUsbPortIndex(0)
+    }
+  }
 
   const connectUsb = () => {
     if (!native) {
@@ -131,7 +167,7 @@ export function useIc705Link(): Ic705Link {
         baudRate,
         civAddress,
         link,
-        portIndex: usbPortIndex,
+        portIndex: radioModel === 'IC-7300' ? 0 : usbPortIndex,
         onDisconnect: (message) => {
           if (!aliveRef.current || opened.current == null || sessionRef.current !== opened.current) return
           sessionRef.current = null
@@ -246,6 +282,7 @@ export function useIc705Link(): Ic705Link {
   const setSquelch = (percent: number) => control((session) => session.setSquelch(percent))
   const setRfPower = (percent: number) => control((session) => session.setRfPower(percent))
   const setPreamp = (level: PreampLevel) => control((session) => session.setPreamp(level))
+  const setTuner = (state: TunerState) => control((session) => session.setTuner(state))
   const setAttenuator = (on: boolean) => control((session) => session.setAttenuator(on))
   const setNb = (on: boolean) => control((session) => session.setNb(on))
   const setNr = (on: boolean) => control((session) => session.setNr(on))
@@ -278,6 +315,8 @@ export function useIc705Link(): Ic705Link {
     label,
     fault,
     setFault,
+    radioModel,
+    setRadioModel,
     baudRate,
     setBaudRate: (next) => {
       if (isIc705BaudRate(next)) setBaudRate(next)
@@ -307,6 +346,7 @@ export function useIc705Link(): Ic705Link {
     setSquelch,
     setRfPower,
     setPreamp,
+    setTuner,
     setAttenuator,
     setNb,
     setNr,

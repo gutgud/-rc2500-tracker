@@ -1,14 +1,17 @@
-import type { Ic705Link } from '../hooks/useIc705Link.ts'
-import { IC705_BAUD_RATES, isIc705BaudRate } from '../utils/icomCiv.ts'
-import { buttonClass, buttonPrimaryClass, fieldClass } from './ui.ts'
 import { Capacitor } from '@capacitor/core'
+import type { Ic705Link } from '../hooks/useIc705Link.ts'
+import { IC705_BAUD_RATES, isIc705BaudRate, type RadioModel } from '../utils/icomCiv.ts'
+import { buttonClass, buttonPrimaryClass, fieldClass } from './ui.ts'
+
+const MODELS: RadioModel[] = ['IC-705', 'IC-7300']
 
 export function Ic705ConnectionBar({ radio }: { radio: Ic705Link }) {
   const connected = radio.status === 'open'
   const android = Capacitor.getPlatform() === 'android'
+  const radioName = radio.radioModel
   const statusLabel = radio.picking ? '選擇中' : connected ? '已連線' : '未連線'
   const hint = connected && radio.activeTransport === 'usb-otg'
-    ? 'USB OTG CI-V，與雲台連線分開。'
+    ? `USB OTG CI-V（${radioName}），與雲台連線分開。`
     : radio.native
       ? '經典藍牙 SPP，與雲台連線分開。'
       : radio.transport === 'web-serial'
@@ -16,6 +19,23 @@ export function Ic705ConnectionBar({ radio }: { radio: Ic705Link }) {
         : '需要 Chrome 或 Edge 的 Web Serial。'
   return (
     <div>
+      <label className="mb-2 block min-w-0 text-[11px] text-radar-dim">
+        電台機型
+        <select
+          className={`${fieldClass} mt-1 text-xs`}
+          aria-label="電台機型"
+          data-testid="civ-radio-model"
+          value={radio.radioModel}
+          disabled={connected || radio.picking}
+          onChange={(event) => radio.setRadioModel(event.target.value as RadioModel)}
+        >
+          {MODELS.map((model) => (
+            <option key={model} value={model}>
+              {model}
+            </option>
+          ))}
+        </select>
+      </label>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className={`font-mono text-[10px] ${connected ? 'text-radar-green' : 'text-radar-dim'}`} data-testid="civ-status">
           {statusLabel}
@@ -29,8 +49,8 @@ export function Ic705ConnectionBar({ radio }: { radio: Ic705Link }) {
                 className={`${fieldClass} mt-1 text-xs`}
                 aria-label="USB Port"
                 data-testid="civ-usb-port"
-                value={radio.usbPortIndex}
-                disabled={connected || radio.picking}
+                value={radio.radioModel === 'IC-7300' ? 0 : radio.usbPortIndex}
+                disabled={connected || radio.picking || radio.radioModel === 'IC-7300'}
                 onChange={(event) => radio.setUsbPortIndex(event.target.value === '1' ? 1 : 0)}
               >
                 <option value={0}>Port 0（CI-V）</option>
@@ -44,7 +64,7 @@ export function Ic705ConnectionBar({ radio }: { radio: Ic705Link }) {
               disabled={radio.picking || connected}
               onClick={() => void radio.connectUsb()}
             >
-              {radio.picking ? '連線中…' : 'USB OTG 連線'}
+              {radio.picking ? '連線中…' : `USB OTG 連線`}
             </button>
             <button
               type="button"
@@ -69,7 +89,7 @@ export function Ic705ConnectionBar({ radio }: { radio: Ic705Link }) {
             disabled={radio.picking || (!connected && !radio.supported)}
             onClick={() => (connected ? void radio.disconnect() : void radio.connect())}
           >
-            {radio.picking ? '選擇串口…' : connected ? '斷開' : '連接 IC-705'}
+            {radio.picking ? '選擇串口…' : connected ? '斷開' : `連接 ${radioName}`}
           </button>
         )}
       </div>

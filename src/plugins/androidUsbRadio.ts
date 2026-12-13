@@ -7,6 +7,8 @@ export interface UsbCivDevice {
   deviceName: string
   portCount: number
   ic705: boolean
+  ic7300?: boolean
+  radio?: boolean
 }
 
 export interface UsbCivConnectResult {

@@ -30,6 +30,8 @@ public class UsbCivPlugin extends Plugin {
     private static final String ACTION_USB_PERMISSION = "com.vr2yim.rc2500tracker.USB_PERMISSION";
     private static final int IC705_VENDOR_ID = 0x0c26;
     private static final int IC705_PRODUCT_ID = 0x0036;
+    private static final int IC7300_VENDOR_ID = 0x10c4;
+    private static final int IC7300_PRODUCT_ID = 0xea60;
 
     private final Object ioLock = new Object();
     private UsbSerialPort serialPort;
@@ -56,6 +58,8 @@ public class UsbCivPlugin extends Plugin {
             item.put("deviceName", device.getDeviceName());
             item.put("portCount", driver.getPorts().size());
             item.put("ic705", isIc705(device));
+            item.put("ic7300", isIc7300(device));
+            item.put("radio", isRadio(device));
             devices.put(item);
         }
         JSObject result = new JSObject();
@@ -119,10 +123,12 @@ public class UsbCivPlugin extends Plugin {
         Integer deviceId = call.getInt("deviceId");
         UsbSerialDriver driver = findDriver(manager, deviceId);
         if (driver == null) {
-            call.reject("找不到 IC-705 USB 串口（VID 0C26 PID 0036）");
+            call.reject("找不到電台 USB 串口（IC-705 0C26:0036 或 IC-7300 10C4:EA60）");
             return;
         }
         UsbDevice device = driver.getDevice();
+        // IC-7300 是單串口 CP2102，強制 Port 0。
+        if (isIc7300(device)) portIndex = 0;
         if (manager.hasPermission(device)) {
             openPort(call, manager, driver, portIndex, baudRate);
             return;
@@ -308,14 +314,28 @@ public class UsbCivPlugin extends Plugin {
             }
             return null;
         }
+        UsbSerialDriver ic705 = null;
+        UsbSerialDriver ic7300 = null;
         for (UsbSerialDriver driver : drivers) {
-            if (isIc705(driver.getDevice())) return driver;
+            UsbDevice device = driver.getDevice();
+            if (isIc705(device) && ic705 == null) ic705 = driver;
+            if (isIc7300(device) && ic7300 == null) ic7300 = driver;
         }
+        if (ic705 != null) return ic705;
+        if (ic7300 != null) return ic7300;
         return null;
     }
 
     private static boolean isIc705(UsbDevice device) {
         return device.getVendorId() == IC705_VENDOR_ID && device.getProductId() == IC705_PRODUCT_ID;
+    }
+
+    private static boolean isIc7300(UsbDevice device) {
+        return device.getVendorId() == IC7300_VENDOR_ID && device.getProductId() == IC7300_PRODUCT_ID;
+    }
+
+    private static boolean isRadio(UsbDevice device) {
+        return isIc705(device) || isIc7300(device);
     }
 
     private UsbManager usbManager() {
