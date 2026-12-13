@@ -1286,6 +1286,58 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
         </div>
 
         <div className="grid gap-3 lg:col-span-4" data-testid="ic705-col-mid">
+        <Block title="FT8 / JTDX" testId="ic705-ft8">
+          <p className="mt-2 text-[11px] leading-4 text-radar-dim">
+            一鍵切到標準 FT8 頻率並進入 USB-D；要用 JTDX 前請先釋放串口，避免兩邊搶同一條 CI-V。
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {ft8Bands.map((band) => {
+              const hz = Math.round(band.mhz * 1e6)
+              const selected = dataMode && radio.mode === 'USB' && radio.frequencyHz != null && Math.abs(radio.frequencyHz - hz) < 1
+              return (
+                <button
+                  key={band.id}
+                  type="button"
+                  className={`min-h-14 flex-col lg:min-h-11 ${selected ? buttonOnClass : buttonClass}`}
+                  data-testid={`ic705-ft8-${band.id}`}
+                  aria-pressed={selected}
+                  disabled={!isConnected || busy}
+                  onClick={() => applyFt8Band(band.mhz)}
+                >
+                  <span>{band.label}</span>
+                  <span className="font-mono text-[10px] tabular-nums">{band.mhz.toFixed(3)}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={`min-h-12 px-3 ${dataMode ? buttonOnClass : buttonClass}`}
+              data-testid="ic705-usb-d"
+              aria-pressed={dataMode}
+              disabled={!isConnected || busy}
+              onClick={toggleDataMode}
+            >
+              USB-D {dataMode ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              className={`min-h-12 px-3 ${buttonPrimaryClass}`}
+              data-testid="ic705-release-jtdx"
+              disabled={busy}
+              onClick={releaseForJtdx}
+            >
+              交給 JTDX（釋放串口與音訊）
+            </button>
+          </div>
+          <div className="mt-3 rounded-md border border-radar-line bg-radar-plot/40 p-2 text-[11px] leading-4 text-radar-dim" data-testid="ic705-jtdx-tips">
+            <p className="font-medium text-radar-ink">JTDX 參數速查（{radio.radioModel}）</p>
+            <p className="mt-1 font-mono tabular-nums">CI-V 地址 {jtdxCivAddress} · 鮑率 19200 · 模式 Data/Pkt · 聲卡 USB Audio CODEC</p>
+          </div>
+          {jtdxNote ? <p className="mt-2 text-[11px] leading-4 text-radar-green" data-testid="ic705-jtdx-note">{jtdxNote}</p> : null}
+        </Block>
+
         <Block
           title="模式"
           extra={(
@@ -1425,58 +1477,6 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
               )
             })}
           </div>
-        </Block>
-
-        <Block title="FT8 / JTDX" testId="ic705-ft8">
-          <p className="mt-2 text-[11px] leading-4 text-radar-dim">
-            一鍵切到標準 FT8 頻率並進入 USB-D；要用 JTDX 前請先釋放串口，避免兩邊搶同一條 CI-V。
-          </p>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {ft8Bands.map((band) => {
-              const hz = Math.round(band.mhz * 1e6)
-              const selected = dataMode && radio.mode === 'USB' && radio.frequencyHz != null && Math.abs(radio.frequencyHz - hz) < 1
-              return (
-                <button
-                  key={band.id}
-                  type="button"
-                  className={`min-h-14 flex-col lg:min-h-11 ${selected ? buttonOnClass : buttonClass}`}
-                  data-testid={`ic705-ft8-${band.id}`}
-                  aria-pressed={selected}
-                  disabled={!isConnected || busy}
-                  onClick={() => applyFt8Band(band.mhz)}
-                >
-                  <span>{band.label}</span>
-                  <span className="font-mono text-[10px] tabular-nums">{band.mhz.toFixed(3)}</span>
-                </button>
-              )
-            })}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={`min-h-12 px-3 ${dataMode ? buttonOnClass : buttonClass}`}
-              data-testid="ic705-usb-d"
-              aria-pressed={dataMode}
-              disabled={!isConnected || busy}
-              onClick={toggleDataMode}
-            >
-              USB-D {dataMode ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              className={`min-h-12 px-3 ${buttonPrimaryClass}`}
-              data-testid="ic705-release-jtdx"
-              disabled={busy}
-              onClick={releaseForJtdx}
-            >
-              交給 JTDX（釋放串口與音訊）
-            </button>
-          </div>
-          <div className="mt-3 rounded-md border border-radar-line bg-radar-plot/40 p-2 text-[11px] leading-4 text-radar-dim" data-testid="ic705-jtdx-tips">
-            <p className="font-medium text-radar-ink">JTDX 參數速查（{radio.radioModel}）</p>
-            <p className="mt-1 font-mono tabular-nums">CI-V 地址 {jtdxCivAddress} · 鮑率 19200 · 模式 Data/Pkt · 聲卡 USB Audio CODEC</p>
-          </div>
-          {jtdxNote ? <p className="mt-2 text-[11px] leading-4 text-radar-green" data-testid="ic705-jtdx-note">{jtdxNote}</p> : null}
         </Block>
 
         <Block title="音量與增益">
