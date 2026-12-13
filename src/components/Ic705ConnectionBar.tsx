@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import type { Ic705Link } from '../hooks/useIc705Link.ts'
 import { IC705_BAUD_RATES, isIc705BaudRate, type RadioModel } from '../utils/icomCiv.ts'
-import { buttonClass, buttonPrimaryClass, fieldClass } from './ui.ts'
+import { buttonClass, buttonOnClass, buttonPrimaryClass, fieldClass } from './ui.ts'
 
 const MODELS: RadioModel[] = ['IC-705', 'IC-7300']
 
@@ -19,23 +19,24 @@ export function Ic705ConnectionBar({ radio }: { radio: Ic705Link }) {
         : '需要 Chrome 或 Edge 的 Web Serial。'
   return (
     <div>
-      <label className="mb-2 block min-w-0 text-[11px] text-radar-dim">
-        電台機型
-        <select
-          className={`${fieldClass} mt-1 text-xs`}
-          aria-label="電台機型"
-          data-testid="civ-radio-model"
-          value={radio.radioModel}
-          disabled={connected || radio.picking}
-          onChange={(event) => radio.setRadioModel(event.target.value as RadioModel)}
-        >
+      <div className="mb-2" data-testid="civ-radio-model">
+        <p className="text-[11px] text-radar-dim">電台機型</p>
+        <div className="mt-1 grid grid-cols-2 gap-2" role="group" aria-label="電台機型">
           {MODELS.map((model) => (
-            <option key={model} value={model}>
+            <button
+              key={model}
+              type="button"
+              className={`min-h-11 ${radio.radioModel === model ? buttonOnClass : buttonClass}`}
+              data-testid={`civ-model-${model === 'IC-705' ? '705' : '7300'}`}
+              aria-pressed={radio.radioModel === model}
+              disabled={connected || radio.picking}
+              onClick={() => radio.setRadioModel(model)}
+            >
               {model}
-            </option>
+            </button>
           ))}
-        </select>
-      </label>
+        </div>
+      </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className={`font-mono text-[10px] ${connected ? 'text-radar-green' : 'text-radar-dim'}`} data-testid="civ-status">
           {statusLabel}
