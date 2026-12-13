@@ -51,9 +51,11 @@ const CMD_LEVEL = 0x14
 const CMD_METER = 0x15
 const CMD_FUNCTION = 0x16
 const CMD_CW = 0x17
+const CMD_MEMORY = 0x1a
 const CMD_TONE = 0x1b
 const CMD_RIT = 0x21
 const CMD_PTT = 0x1c
+const SUB_DATA_MODE = 0x06
 const SUB_S_METER = 0x02
 const SUB_PO = 0x11
 const SUB_SWR = 0x12
@@ -108,6 +110,8 @@ export type CivSession = {
   setRfPower(percent: number): Promise<void>
   setPreamp(level: PreampLevel): Promise<void>
   setTuner(state: TunerState): Promise<void>
+  setDataMode(enabled: boolean, filter?: FilterSlot): Promise<void>
+  setFt8Preset(freqHz: number): Promise<void>
   setAttenuator(on: boolean): Promise<void>
   setNb(on: boolean): Promise<void>
   setNr(on: boolean): Promise<void>
@@ -798,6 +802,24 @@ function bindSession(
       const byte = TUNER_BYTE[state]
       if (byte == null) throw new Error('天調只能是 OFF、ON 或 TUNE')
       return command([CMD_PTT, SUB_TUNER, byte])
+    },
+    setDataMode(enabled, filter = 1) {
+      if (enabled) {
+        if (filter !== 1 && filter !== 2 && filter !== 3) throw new Error('DATA 濾波器只能是 1、2 或 3')
+        return command([CMD_MEMORY, SUB_DATA_MODE, 0x01, filter])
+      }
+      return command([CMD_MEMORY, SUB_DATA_MODE, 0x00, 0x00])
+    },
+    async setFt8Preset(freqHz) {
+      const result = await this.setFrequency(freqHz, { immediate: true })
+      if (result.status === 'unchanged') throw new Error('頻率超出可設定範圍')
+      // USB + FIL1（06 01 01），再開 DATA 進入 USB-D。
+      await this.setFilter(MODE_BYTE.USB, 1)
+      await this.setDataMode(true, 1)
+      await this.setNb(false)
+      await this.setNr(false)
+      await this.setPreamp(0)
+      await this.setAttenuator(false)
     },
     setAttenuator(on) {
       return command([CMD_ATTENUATOR, on ? 0x20 : 0x00])

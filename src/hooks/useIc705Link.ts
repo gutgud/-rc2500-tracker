@@ -86,6 +86,8 @@ export type Ic705Link = {
   setRfPower: (percent: number) => Promise<void>
   setPreamp: (level: PreampLevel) => Promise<void>
   setTuner: (state: TunerState) => Promise<void>
+  setDataMode: (enabled: boolean, filter?: FilterSlot) => Promise<void>
+  setFt8Preset: (freqHz: number) => Promise<void>
   setAttenuator: (on: boolean) => Promise<void>
   setNb: (on: boolean) => Promise<void>
   setNr: (on: boolean) => Promise<void>
@@ -283,6 +285,16 @@ export function useIc705Link(): Ic705Link {
   const setRfPower = (percent: number) => control((session) => session.setRfPower(percent))
   const setPreamp = (level: PreampLevel) => control((session) => session.setPreamp(level))
   const setTuner = (state: TunerState) => control((session) => session.setTuner(state))
+  const setDataMode = (enabled: boolean, filter: FilterSlot = 1) => control((session) => session.setDataMode(enabled, filter))
+  const setFt8Preset = async (freqHz: number) => {
+    const session = requireSession()
+    await session.setFt8Preset(freqHz)
+    if (aliveRef.current) {
+      setFrequencyHz(Math.round(freqHz))
+      setModeState('USB')
+      setFault(null)
+    }
+  }
   const setAttenuator = (on: boolean) => control((session) => session.setAttenuator(on))
   const setNb = (on: boolean) => control((session) => session.setNb(on))
   const setNr = (on: boolean) => control((session) => session.setNr(on))
@@ -347,6 +359,8 @@ export function useIc705Link(): Ic705Link {
     setRfPower,
     setPreamp,
     setTuner,
+    setDataMode,
+    setFt8Preset,
     setAttenuator,
     setNb,
     setNr,
