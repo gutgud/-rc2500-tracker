@@ -4,16 +4,22 @@ import {
   buildStandardFt8Messages,
   encodeFt8Message,
   formatFt8Utc,
+  formatSyncedUtcClock,
   FT8_AUDIO_MAX_HZ,
   FT8_AUDIO_MIN_HZ,
   FT8_PTT_OFF_S,
+  FT8_SLOT_POLL_MS,
+  FT8_TX_ARM_WINDOW_S,
   FT8_TX_DURATION_S,
   ft8SlotState,
   Ft8RxSlotRecorder,
+  getClockOffsetMs,
+  getSyncedNowMs,
   listFt8AudioDevices,
   pickUsbAudioCodec,
   playFt8Waveform,
   selfTestDecodeViaWorker,
+  setClockOffsetMs,
   synthesizeFt8Waveform,
   type Ft8Decode,
   type Ft8SlotParity,
@@ -26,6 +32,25 @@ const CALL_KEY = 'rc2500.ft8.callsign'
 const GRID_KEY = 'rc2500.ft8.grid'
 const WATERFALL_ROWS = 120
 const WATERFALL_COLS = 400
+
+/** 等到校正後的絕對時間到達 targetMs（或 halt）。 */
+function waitUntilSynced(targetMs: number, shouldAbort: () => boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    const tick = () => {
+      if (shouldAbort()) {
+        resolve(false)
+        return
+      }
+      if (getSyncedNowMs() >= targetMs) {
+        resolve(true)
+        return
+      }
+      const remain = Math.max(4, Math.min(FT8_SLOT_POLL_MS, targetMs - getSyncedNowMs()))
+      window.setTimeout(tick, remain)
+    }
+    tick()
+  })
+}
 
 const FT8_BANDS: { id: string; label: string; mhz: number; ic705Only?: boolean }[] = [
   { id: '80m', label: '80m', mhz: 3.573 },
@@ -79,6 +104,8 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
   const [slotProgress, setSlotProgress] = useState(0)
   const [slotParity, setSlotParity] = useState<Ft8SlotParity>('even')
   const [slotElapsed, setSlotElapsed] = useState(0)
+  const [utcClock, setUtcClock] = useState(() => formatSyncedUtcClock(getSyncedNowMs()))
+  const [clockOffsetMs, setClockOffsetMsState] = useState(() => getClockOffsetMs())
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [selfTesting, setSelfTesting] = useState(false)
@@ -97,7 +124,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
   const txIndexRef = useRef(0)
   const txHzRef = useRef(1500)
   const messagesRef = useRef<string[]>([])
-  const armedSlotRef = useRef<number | null>(null)
+  const lastTxSlotIndexRef = useRef<number | null>(null)
   const haltRef = useRef(false)
   const rxHzRef = useRef(rxHz)
   const holdTxRef = useRef(holdTx)
@@ -133,15 +160,29 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
 
   useEffect(() => {
     const tick = () => {
-      const slot = ft8SlotState()
+      const now = getSyncedNowMs()
+      const slot = ft8SlotState(now)
       setSlotProgress(slot.progress)
       setSlotParity(slot.parity)
       setSlotElapsed(slot.elapsedS)
+      setUtcClock(formatSyncedUtcClock(now))
     }
     tick()
-    const id = window.setInterval(tick, 100)
+    const id = window.setInterval(tick, FT8_SLOT_POLL_MS)
     return () => window.clearInterval(id)
-  }, [])
+  }, [clockOffsetMs])
+
+  const adjustClockOffset = (deltaMs: number) => {
+    const next = setClockOffsetMs(getClockOffsetMs() + deltaMs)
+    setClockOffsetMsState(next)
+    setNote(`時間校正 ${next >= 0 ? '+' : ''}${next} ms（對照對方 DT≈0）`)
+  }
+
+  const resetClockOffset = () => {
+    const next = setClockOffsetMs(0)
+    setClockOffsetMsState(next)
+    setNote('時間校正已歸零')
+  }
 
   useEffect(() => {
     let cancel = false
@@ -230,7 +271,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     haltRef.current = true
     setEnableTx(false)
     enableTxRef.current = false
-    armedSlotRef.current = null
+    lastTxSlotIndexRef.current = null
     stopTxAudioRef.current?.()
     stopTxAudioRef.current = null
     setTransmitting(false)
@@ -255,18 +296,20 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     if (!enableTx || !connected) return
     const id = window.setInterval(() => {
       if (!enableTxRef.current || haltRef.current || transmittingRef.current) return
-      const slot = ft8SlotState()
+      const slot = ft8SlotState(getSyncedNowMs())
       const wantEven = txEvenRef.current
       if ((wantEven && slot.parity !== 'even') || (!wantEven && slot.parity !== 'odd')) return
-      if (slot.elapsedS > 0.35) return
-      if (armedSlotRef.current === slot.slotStartMs) return
-      armedSlotRef.current = slot.slotStartMs
-      void runTransmit()
-    }, 50)
+      // 嚴格對齊時隙 0.00–0.05s，錯過則等下一輪
+      if (slot.elapsedS < 0 || slot.elapsedS > FT8_TX_ARM_WINDOW_S) return
+      if (lastTxSlotIndexRef.current === slot.slotIndex) return
+      lastTxSlotIndexRef.current = slot.slotIndex
+      void runTransmit(slot.slotStartMs)
+    }, FT8_SLOT_POLL_MS)
     return () => window.clearInterval(id)
-  }, [enableTx, connected])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enableTx, connected, clockOffsetMs])
 
-  const runTransmit = async () => {
+  const runTransmit = async (slotStartMs: number) => {
     if (radio.status !== 'open') {
       setNote('請先連線電台')
       return
@@ -276,23 +319,24 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
     const tones = encodeFt8Message(text)
     const sampleRate = 48000
     const samples = synthesizeFt8Waveform(tones, txHzRef.current, sampleRate)
+    const audioStopAt = slotStartMs + FT8_TX_DURATION_S * 1000
+    const pttOffAt = slotStartMs + FT8_PTT_OFF_S * 1000
     setTransmitting(true)
-    setNote(`發射：${text}`)
+    setNote(`發射：${text} · 時隙 ${formatFt8Utc(slotStartMs)}`)
     try {
       await radio.setPtt(true)
+      if (haltRef.current) return
       const playback = await playFt8Waveform({
         samples,
         sampleRate,
         outputDeviceId: txDeviceId || undefined,
       })
       stopTxAudioRef.current = playback.stop
-      await new Promise<void>((resolve) => {
-        window.setTimeout(() => resolve(), Math.round(FT8_TX_DURATION_S * 1000))
-      })
+      const reachedAudioEnd = await waitUntilSynced(audioStopAt, () => haltRef.current)
       playback.stop()
       stopTxAudioRef.current = null
-      const remain = Math.max(0, FT8_PTT_OFF_S - FT8_TX_DURATION_S)
-      if (remain > 0) await new Promise((resolve) => window.setTimeout(resolve, remain * 1000))
+      if (!reachedAudioEnd || haltRef.current) return
+      await waitUntilSynced(pttOffAt, () => haltRef.current)
     } catch (error) {
       setNote(error instanceof Error ? error.message : '發射失敗')
     } finally {
@@ -410,6 +454,9 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
           </div>
           <div>
             <p className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">UTC 時隙</p>
+            <p className="mt-0.5 font-mono text-sm tabular-nums text-radar-ink" data-testid="ft8-utc-clock">
+              {utcClock}
+            </p>
             <div className="mt-1 h-3 overflow-hidden rounded bg-radar-plot" data-testid="ft8-slot-bar">
               <div
                 className={`h-full ${slotParity === 'even' ? 'bg-radar-green' : 'bg-radar-amber'}`}
@@ -419,6 +466,37 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
             <p className="mt-1 font-mono text-[11px] text-radar-dim tabular-nums" data-testid="ft8-slot-label">
               {slotParity === 'even' ? '偶數時隙 (00/30)' : '奇數時隙 (15/45)'} · {slotElapsed.toFixed(1)}s
             </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1" data-testid="ft8-clock-offset">
+              <span className="text-[10px] text-radar-mute">時間校正 (ms)</span>
+              <button
+                type="button"
+                className={`min-h-8 px-2 text-[11px] ${buttonClass}`}
+                data-testid="ft8-clock-offset-minus"
+                onClick={() => adjustClockOffset(-100)}
+              >
+                −100
+              </button>
+              <button
+                type="button"
+                className={`min-h-8 px-2 text-[11px] ${clockOffsetMs === 0 ? buttonOnClass : buttonClass}`}
+                data-testid="ft8-clock-offset-zero"
+                onClick={resetClockOffset}
+              >
+                0
+              </button>
+              <button
+                type="button"
+                className={`min-h-8 px-2 text-[11px] ${buttonClass}`}
+                data-testid="ft8-clock-offset-plus"
+                onClick={() => adjustClockOffset(100)}
+              >
+                +100
+              </button>
+              <span className="font-mono text-[11px] tabular-nums text-radar-dim" data-testid="ft8-clock-offset-value">
+                {clockOffsetMs >= 0 ? '+' : ''}
+                {clockOffsetMs}
+              </span>
+            </div>
           </div>
         </div>
         {note ? <p className="mx-auto mt-2 max-w-[1600px] text-[11px] text-radar-amber" data-testid="ft8-note">{note}</p> : null}
@@ -597,9 +675,9 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
                   disabled={!connected || busy}
                   onClick={() => {
                     haltRef.current = false
-                    armedSlotRef.current = null
+                    lastTxSlotIndexRef.current = null
                     setEnableTx(true)
-                    setNote('Enable TX：等待指定時隙 t=0 發射')
+                    setNote('Enable TX：等待指定時隙 0.00–0.05s 發射')
                   }}
                 >
                   Enable TX{transmitting ? ' · 發射中' : enableTx ? ' · 待機' : ''}
@@ -614,7 +692,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
                 </button>
               </div>
               <p className="mt-2 text-[11px] leading-4 text-radar-dim">
-                啟用後只在所選 15 秒時隙起點 PTT ON，播放 12.64s 8-GFSK，於 12.8s PTT OFF。Esc 或 Halt 立即停發。
+                啟用後只在所選 UTC 時隙 0.00–0.05s PTT ON，音訊於 12.64s 結束、12.80s PTT OFF（絕對 UTC＋時間校正）。Esc 或 Halt 立即停發。
               </p>
             </section>
           </div>

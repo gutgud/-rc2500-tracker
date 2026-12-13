@@ -23,9 +23,16 @@ export const FT8_TX_DURATION_S = FT8_NUM_SYMBOLS * FT8_SYMBOL_DURATION_S // 12.6
 export const FT8_PTT_OFF_S = 12.8
 export const FT8_SLOT_S = 15
 export const FT8_DECODE_AT_S = 13.2
+/** 發射必須在時隙起點此窗口內啟動（秒）。 */
+export const FT8_TX_ARM_WINDOW_S = 0.05
 export const FT8_RX_SAMPLE_RATE = 12_000
 export const FT8_AUDIO_MIN_HZ = 200
 export const FT8_AUDIO_MAX_HZ = 3000
+export const FT8_CLOCK_OFFSET_KEY = 'rc2500.ft8.clockOffsetMs'
+export const FT8_CLOCK_OFFSET_MIN_MS = -2000
+export const FT8_CLOCK_OFFSET_MAX_MS = 2000
+/** 時隙邊界輪詢週期：以絕對 UTC 計算，避免固定 15s setInterval 漂移。 */
+export const FT8_SLOT_POLL_MS = 50
 
 /** Costas 同步陣列（WSJT-X / ft8_lib）。 */
 export const FT8_COSTAS = DECODER_COSTAS
@@ -39,23 +46,65 @@ export type Ft8StationConfig = {
   grid: string
 }
 
+let clockOffsetMs = loadClockOffsetMs()
+
+function loadClockOffsetMs(): number {
+  try {
+    const raw = localStorage.getItem(FT8_CLOCK_OFFSET_KEY)
+    if (raw == null) return 0
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return 0
+    return clampClockOffsetMs(parsed)
+  } catch {
+    return 0
+  }
+}
+
+export function clampClockOffsetMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 0
+  return Math.min(FT8_CLOCK_OFFSET_MAX_MS, Math.max(FT8_CLOCK_OFFSET_MIN_MS, Math.round(ms)))
+}
+
+/** 手動時間偏移（毫秒），對齊無法 NTP 的裝置時鐘。 */
+export function getClockOffsetMs(): number {
+  return clockOffsetMs
+}
+
+export function setClockOffsetMs(ms: number): number {
+  clockOffsetMs = clampClockOffsetMs(ms)
+  try {
+    localStorage.setItem(FT8_CLOCK_OFFSET_KEY, String(clockOffsetMs))
+  } catch {
+    // private mode
+  }
+  return clockOffsetMs
+}
+
+/** 校正後的絕對時間；所有 15 秒時隙計算一律經此函式。 */
+export function getSyncedNowMs(): number {
+  return Date.now() + clockOffsetMs
+}
+
 /** 目前 UTC 落在 15 秒時隙的進度（0–1）與偶／奇時隙。 */
-export function ft8SlotState(nowMs = Date.now()): {
+export function ft8SlotState(nowMs = getSyncedNowMs()): {
   slotStartMs: number
   elapsedS: number
   progress: number
   parity: Ft8SlotParity
   secondInSlot: number
+  slotIndex: number
 } {
-  const slotStartMs = Math.floor(nowMs / (FT8_SLOT_S * 1000)) * FT8_SLOT_S * 1000
+  const slotMs = FT8_SLOT_S * 1000
+  const slotStartMs = Math.floor(nowMs / slotMs) * slotMs
   const elapsedS = (nowMs - slotStartMs) / 1000
-  const slotIndex = Math.floor(slotStartMs / 1000 / FT8_SLOT_S)
+  const slotIndex = Math.floor(slotStartMs / slotMs)
   return {
     slotStartMs,
     elapsedS,
     progress: Math.min(1, Math.max(0, elapsedS / FT8_SLOT_S)),
     parity: slotIndex % 2 === 0 ? 'even' : 'odd',
     secondInSlot: elapsedS,
+    slotIndex,
   }
 }
 
@@ -65,6 +114,16 @@ export function formatFt8Utc(ms: number): string {
   const mm = String(d.getUTCMinutes()).padStart(2, '0')
   const ss = String(d.getUTCSeconds()).padStart(2, '0')
   return `${hh}${mm}${ss}`
+}
+
+/** 精確到 0.1 秒的 UTC 顯示（例如 07:38:15.0 UTC）。 */
+export function formatSyncedUtcClock(ms: number): string {
+  const d = new Date(ms)
+  const hh = String(d.getUTCHours()).padStart(2, '0')
+  const mm = String(d.getUTCMinutes()).padStart(2, '0')
+  const ss = String(d.getUTCSeconds()).padStart(2, '0')
+  const tenth = Math.floor(d.getUTCMilliseconds() / 100)
+  return `${hh}:${mm}:${ss}.${tenth} UTC`
 }
 
 /** 把 58 個資料符號（0–7）插上三組 Costas，組成 79 個音調索引。 */
@@ -286,7 +345,7 @@ export class Ft8RxSlotRecorder {
   private samplesWritten = 0
   private captureStartMs = 0
   private slotStartMs = 0
-  private decodeArmed = true
+  private lastDecodeSlotIndex: number | null = null
   private decoding = false
   private running = false
   private processCount = 0
@@ -315,6 +374,7 @@ export class Ft8RxSlotRecorder {
     this.writePos = 0
     this.filled = 0
     this.samplesWritten = 0
+    // 環形緩衝對齊牆鐘；時隙邊界以 getSyncedNowMs 計算後再換算回牆鐘取樣。
     this.captureStartMs = Date.now()
 
     this.source = this.context.createMediaStreamSource(this.stream)
@@ -330,8 +390,9 @@ export class Ft8RxSlotRecorder {
     // 不可為 0：Chrome 會把靜音子圖整段優化掉，onaudioprocess 停止。
     this.mute.gain.value = 1e-7
 
-    this.slotStartMs = ft8SlotState().slotStartMs
-    this.decodeArmed = true
+    const slot = ft8SlotState(getSyncedNowMs())
+    this.slotStartMs = slot.slotStartMs
+    this.lastDecodeSlotIndex = null
     this.decoding = false
     this.running = true
     this.processCount = 0
@@ -358,6 +419,7 @@ export class Ft8RxSlotRecorder {
       trackSettings: track?.getSettings?.() ?? null,
       trackLabel: track?.label ?? null,
       constraints: track?.getConstraints?.() ?? null,
+      clockOffsetMs: getClockOffsetMs(),
     })
 
     const pumpSpectrum = () => {
@@ -371,10 +433,10 @@ export class Ft8RxSlotRecorder {
     }
     this.raf = window.requestAnimationFrame(pumpSpectrum)
 
-    // 牆鐘觸發：不依賴 ScriptProcessor 回呼時機，確保每時隙約 13.2s 解碼一次。
+    // 絕對 UTC 高頻輪詢：跨過 13.2s 邊界觸發解碼，避免固定 15s interval 漂移。
     this.slotTimer = window.setInterval(() => {
       void this.maybeDecodeSlot()
-    }, 100)
+    }, FT8_SLOT_POLL_MS)
   }
 
   private appendSamples(input: ArrayLike<number>): void {
@@ -390,15 +452,19 @@ export class Ft8RxSlotRecorder {
     this.samplesWritten += n
   }
 
-  /** 依牆鐘時間從環形緩衝取出 [fromMs, fromMs+durationS)。 */
-  private copyFromMs(fromMs: number, durationS: number): Float32Array {
+  /**
+   * 依校正後的絕對時間從環形緩衝取出 [fromSyncedMs, fromSyncedMs+durationS)。
+   * 緩衝以牆鐘寫入，故先扣回 clockOffset 再對齊 captureStartMs。
+   */
+  private copyFromMs(fromSyncedMs: number, durationS: number): Float32Array {
     const sampleRate = this.context?.sampleRate ?? FT8_RX_SAMPLE_RATE
     const count = Math.ceil(sampleRate * durationS)
     const out = new Float32Array(count)
     if (!this.ring || this.filled <= 0) return out
     const cap = this.ring.length
     const oldestAbs = this.samplesWritten - this.filled
-    const startAbs = Math.round(((fromMs - this.captureStartMs) / 1000) * sampleRate)
+    const fromWallMs = fromSyncedMs - getClockOffsetMs()
+    const startAbs = Math.round(((fromWallMs - this.captureStartMs) / 1000) * sampleRate)
     for (let i = 0; i < count; i += 1) {
       const abs = startAbs + i
       if (abs < oldestAbs || abs >= this.samplesWritten) {
@@ -413,15 +479,12 @@ export class Ft8RxSlotRecorder {
 
   private async maybeDecodeSlot(): Promise<void> {
     if (!this.running || !this.context) return
-    const now = Date.now()
-    const slot = ft8SlotState(now)
-    if (slot.slotStartMs !== this.slotStartMs) {
-      this.slotStartMs = slot.slotStartMs
-      this.decodeArmed = true
-    }
-    if (!this.decodeArmed || this.decoding) return
+    const slot = ft8SlotState(getSyncedNowMs())
+    this.slotStartMs = slot.slotStartMs
+    if (this.decoding) return
     if (slot.elapsedS < FT8_DECODE_AT_S) return
-    this.decodeArmed = false
+    if (this.lastDecodeSlotIndex === slot.slotIndex) return
+    this.lastDecodeSlotIndex = slot.slotIndex
     this.decoding = true
     // 視窗：時隙起點前 1.5s → 之後 13.5s（共 15s），pcm[0] 對應 DT=-1.5s。
     const sampleRate = this.context.sampleRate
