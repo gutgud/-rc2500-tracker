@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ControlMode } from './controlMode.ts'
 import { CenterStage } from './components/CenterStage.tsx'
+import { Ft8Panel } from './components/Ft8Panel.tsx'
 import { Ic705RemotePanel } from './components/Ic705RemotePanel.tsx'
 import { PhoneSensorPanel } from './components/PhoneSensorPanel.tsx'
 import { Wt901Panel } from './components/Wt901Panel.tsx'
@@ -152,7 +153,9 @@ export default function App() {
         radioConnected={radio.status === 'open'}
       />
       {renderRehearsalBar() ? <div className="shrink-0 md:hidden">{renderRehearsalBar()}</div> : null}
-      {controlMode === 'ic705' ? (
+      {controlMode === 'ft8' ? (
+        <Ft8Panel radio={radio} />
+      ) : controlMode === 'ic705' ? (
         <Ic705RemotePanel radio={radio} />
       ) : (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[25%_45%_30%]">
@@ -280,7 +283,7 @@ export default function App() {
         }}
       />
       ) : null}
-      {controlMode === 'ic705' ? null : <MobileTabBar tab={mobileTab} onChange={setMobileTab} />}
+      {controlMode === 'ic705' || controlMode === 'ft8' ? null : <MobileTabBar tab={mobileTab} onChange={setMobileTab} />}
     </div>
   )
 }

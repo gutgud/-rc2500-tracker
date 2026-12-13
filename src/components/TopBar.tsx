@@ -159,7 +159,7 @@ function statusLabel(mode: ControlMode, status: LinkStatus, sensorConnected: boo
   if (mode === 'simulator') return '模擬中'
   if (mode === 'manual') return sensorConnected ? '感測器已連線' : '手動'
   if (mode === 'phone') return phoneStatus === 'running' ? '手機感測中' : phoneStatus === 'denied' ? '權限被拒' : '手機'
-  if (mode === 'ic705') return radioConnected ? '電台已連線' : '電台未連線'
+  if (mode === 'ic705' || mode === 'ft8') return radioConnected ? '電台已連線' : '電台未連線'
   if (status === 'open') return '已連線'
   return '未連線'
 }
@@ -168,7 +168,7 @@ function statusClass(mode: ControlMode, status: LinkStatus, sensorConnected: boo
   if (mode === 'simulator') return 'text-radar-amber'
   if (mode === 'manual') return sensorConnected ? 'text-radar-green' : 'text-radar-label'
   if (mode === 'phone') return phoneStatus === 'running' ? 'text-radar-green' : phoneStatus === 'denied' ? 'text-radar-red' : 'text-radar-label'
-  if (mode === 'ic705') return radioConnected ? 'text-radar-green' : 'text-radar-label'
+  if (mode === 'ic705' || mode === 'ft8') return radioConnected ? 'text-radar-green' : 'text-radar-label'
   if (status === 'open') return 'text-radar-green'
   return 'text-radar-red'
 }

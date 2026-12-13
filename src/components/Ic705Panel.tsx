@@ -111,7 +111,7 @@ export function Ic705Panel({
       <div className="mt-2">
         <Ic705ConnectionBar radio={radio} />
       </div>
-      {dopplerPush ? null : <p className="mt-2 text-[11px] leading-4 text-radar-dim">「電台／FT8」模式中，衛星多普勒不會改寫電台頻率。</p>}
+      {dopplerPush ? null : <p className="mt-2 text-[11px] leading-4 text-radar-dim">IC-705 操作模式中，衛星多普勒不會改寫電台頻率。</p>}
 
       <label className={`mt-3 flex items-center gap-2 text-sm font-medium ${autoTrack ? 'text-radar-green' : 'text-radar-ink'}`}>
         <input
@@ -168,7 +168,7 @@ export function Ic705Panel({
       <div className="mt-3 border-t border-radar-line pt-3" data-testid="civ-ft8">
         <div className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">FT8 / JTDX</div>
         <p className="mt-1 text-[11px] leading-4 text-radar-dim">
-          頂部模式選「電台／FT8」可見完整遙控面板；此處可直接切 FT8 頻率與 USB-D。
+          頂部模式選「FT8 收發」進入專用收發頁；此處可直接切 FT8 頻率與 USB-D。
         </p>
         <div className="mt-2 grid grid-cols-3 gap-1">
           {ft8Bands.map((band) => {
