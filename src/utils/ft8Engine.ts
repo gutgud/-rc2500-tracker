@@ -6,6 +6,7 @@ import {
   encodeFt8Tones,
   FT8_COSTAS as DECODER_COSTAS,
   selfTestDecode,
+  synthesizeFt8Pcm,
   type Ft8DecodeResult,
 } from './ft8Decoder.ts'
 import {
@@ -86,7 +87,54 @@ export function encodeFt8Message(message: string): number[] {
   return encodeFt8Tones(message.trim() || 'CQ')
 }
 
-export { selfTestDecode }
+export { selfTestDecode, synthesizeFt8Pcm }
+
+const sharedDecodeClient = typeof window !== 'undefined' ? new Ft8DecodeClient() : null
+
+/** 透過 Worker 跑真實條件自我迴環（48 kHz + DT／頻偏／雜訊）。 */
+export async function selfTestDecodeViaWorker(
+  message = 'CQ VR2YIM OL72',
+  baseHz = 1500,
+): Promise<{ results: Ft8Decode[]; stats: { inputRate: number; rawSamples: number; resampled12kSamples: number; rms: number; candidates: number; topScore: number } }> {
+  const padBeforeS = 1.5
+  const slot = synthesizeFt8Pcm({
+    message,
+    baseHz,
+    sampleRate: 48_000,
+    slotSeconds: 15,
+    padBeforeS,
+    dtS: 0.35,
+    freqOffsetHz: 1.8,
+    noiseRms: 0.02,
+    amplitude: 0.35,
+  })
+  if (!sharedDecodeClient) {
+    const bundle = decodeFt8PcmSync(slot, 48_000, { utc: 'TEST', maxCandidates: 48, padBeforeS })
+    return {
+      results: bundle.results,
+      stats: {
+        inputRate: bundle.inputRate,
+        rawSamples: bundle.rawSamples,
+        resampled12kSamples: bundle.resampled12kSamples,
+        rms: bundle.rms,
+        candidates: bundle.candidates,
+        topScore: bundle.topScore,
+      },
+    }
+  }
+  const job = await sharedDecodeClient.decode(slot, 48_000, 'TEST', padBeforeS)
+  return {
+    results: job.results,
+    stats: {
+      inputRate: job.inputRate,
+      rawSamples: job.rawSamples,
+      resampled12kSamples: job.resampled12kSamples,
+      rms: job.rms,
+      candidates: job.candidates,
+      topScore: job.topScore,
+    },
+  }
+}
 
 /** 連續相位 8-GFSK：每個符號 0.16s，音調 = baseHz + n·6.25。 */
 export function synthesizeFt8Waveform(
@@ -207,8 +255,6 @@ export async function playFt8Waveform(options: {
   }
 }
 
-const sharedDecodeClient = typeof window !== 'undefined' ? new Ft8DecodeClient() : null
-
 /** 透過 Web Worker 解碼 PCM（Transferable Float32Array）。 */
 export async function decodeFt8Pcm(
   samples: Float32Array,
@@ -237,11 +283,15 @@ export class Ft8RxSlotRecorder {
   private ring: Float32Array | null = null
   private writePos = 0
   private filled = 0
+  private samplesWritten = 0
+  private captureStartMs = 0
   private slotStartMs = 0
   private decodeArmed = true
   private decoding = false
   private running = false
   private processCount = 0
+  /** 解碼視窗在時隙起點之前保留的秒數（支援負 DT）。 */
+  static readonly PAD_BEFORE_S = 1.5
   onDecode: ((decodes: Ft8Decode[], slotStartMs: number) => void) | null = null
   onSpectrum: ((bins: Float32Array) => void) | null = null
   /** 即時輸入電平（dBFS，約 -80…0）。 */
@@ -260,10 +310,12 @@ export class Ft8RxSlotRecorder {
     this.context = new AudioContext()
     if (this.context.state === 'suspended') await this.context.resume()
     const sampleRate = this.context.sampleRate
-    const capacity = Math.ceil(sampleRate * (FT8_SLOT_S + 1))
+    const capacity = Math.ceil(sampleRate * (FT8_SLOT_S + Ft8RxSlotRecorder.PAD_BEFORE_S + 1))
     this.ring = new Float32Array(capacity)
     this.writePos = 0
     this.filled = 0
+    this.samplesWritten = 0
+    this.captureStartMs = Date.now()
 
     this.source = this.context.createMediaStreamSource(this.stream)
     this.analyser = this.context.createAnalyser()
@@ -335,19 +387,26 @@ export class Ft8RxSlotRecorder {
       if (this.writePos >= cap) this.writePos = 0
     }
     this.filled = Math.min(cap, this.filled + n)
+    this.samplesWritten += n
   }
 
-  private copyRecent(count: number): Float32Array {
+  /** 依牆鐘時間從環形緩衝取出 [fromMs, fromMs+durationS)。 */
+  private copyFromMs(fromMs: number, durationS: number): Float32Array {
+    const sampleRate = this.context?.sampleRate ?? FT8_RX_SAMPLE_RATE
+    const count = Math.ceil(sampleRate * durationS)
     const out = new Float32Array(count)
     if (!this.ring || this.filled <= 0) return out
     const cap = this.ring.length
-    const available = Math.min(count, this.filled)
-    let readPos = this.writePos - available
-    if (readPos < 0) readPos += cap
-    for (let i = count - available; i < count; i += 1) {
-      out[i] = this.ring[readPos] ?? 0
-      readPos += 1
-      if (readPos >= cap) readPos = 0
+    const oldestAbs = this.samplesWritten - this.filled
+    const startAbs = Math.round(((fromMs - this.captureStartMs) / 1000) * sampleRate)
+    for (let i = 0; i < count; i += 1) {
+      const abs = startAbs + i
+      if (abs < oldestAbs || abs >= this.samplesWritten) {
+        out[i] = 0
+        continue
+      }
+      const pos = (this.writePos - (this.samplesWritten - abs) + cap * 4) % cap
+      out[i] = this.ring[pos] ?? 0
     }
     return out
   }
@@ -364,24 +423,24 @@ export class Ft8RxSlotRecorder {
     if (slot.elapsedS < FT8_DECODE_AT_S) return
     this.decodeArmed = false
     this.decoding = true
+    // 視窗：時隙起點前 1.5s → 之後 13.5s（共 15s），pcm[0] 對應 DT=-1.5s。
     const sampleRate = this.context.sampleRate
-    const need = Math.ceil(sampleRate * FT8_DECODE_AT_S)
-    const pcm = this.copyRecent(need)
-    const rms = Math.sqrt(
-      pcm.reduce((sum, v) => sum + v * v, 0) / Math.max(1, pcm.length),
-    )
+    const padBeforeS = Ft8RxSlotRecorder.PAD_BEFORE_S
+    const fromMs = this.slotStartMs - padBeforeS * 1000
+    const pcm = this.copyFromMs(fromMs, FT8_SLOT_S)
     const utc = formatFt8Utc(this.slotStartMs)
     const slotStartMs = this.slotStartMs
     try {
-      const job = await this.client.decode(pcm, sampleRate, utc)
+      const job = await this.client.decode(pcm, sampleRate, utc, padBeforeS)
       console.log(
-        `[FT8 RX] samples=${pcm.length}, rms=${rms.toFixed(6)}, candidates=${job.candidates}, decoded=${job.results.length}` +
+        `[FT8 RX] inputRate=${job.inputRate}, rawSamples=${job.rawSamples}, resampled12kSamples=${job.resampled12kSamples}, ` +
+          `rms=${job.rms.toFixed(6)}, candidates=${job.candidates}, topScore=${job.topScore.toFixed(3)}, decoded=${job.results.length}` +
           (this.processCount === 0 ? ' (警告: ScriptProcessor 尚未觸發)' : ''),
       )
       this.onDecode?.(job.results, slotStartMs)
     } catch (error) {
       console.log(
-        `[FT8 RX] samples=${pcm.length}, rms=${rms.toFixed(6)}, candidates=0, decoded=0 error=${
+        `[FT8 RX] inputRate=${sampleRate}, rawSamples=${pcm.length}, resampled12kSamples=0, rms=0, candidates=0, topScore=0, decoded=0 error=${
           error instanceof Error ? error.message : String(error)
         }`,
       )
@@ -424,6 +483,8 @@ export class Ft8RxSlotRecorder {
     this.ring = null
     this.writePos = 0
     this.filled = 0
+    this.samplesWritten = 0
+    this.captureStartMs = 0
     this.onLevelDb?.(-80)
     this.stream?.getTracks().forEach((track) => track.stop())
     this.stream = null

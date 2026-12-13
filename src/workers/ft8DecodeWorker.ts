@@ -7,23 +7,34 @@ export type Ft8WorkerRequest = {
   sampleRate: number
   utc?: string
   maxCandidates?: number
+  padBeforeS?: number
 }
 
 export type Ft8WorkerResponse = {
   requestId: number
   results: Ft8DecodeResult[]
   candidates: number
+  inputRate: number
+  rawSamples: number
+  resampled12kSamples: number
+  topScore: number
+  rms: number
   error?: string
 }
 
 self.onmessage = (event: MessageEvent<Ft8WorkerRequest>) => {
-  const { requestId, samples, sampleRate, utc, maxCandidates } = event.data
+  const { requestId, samples, sampleRate, utc, maxCandidates, padBeforeS } = event.data
   try {
-    const bundle = decodeFt8PcmSync(samples, sampleRate, { utc, maxCandidates })
+    const bundle = decodeFt8PcmSync(samples, sampleRate, { utc, maxCandidates, padBeforeS })
     const response: Ft8WorkerResponse = {
       requestId,
       results: bundle.results,
       candidates: bundle.candidates,
+      inputRate: bundle.inputRate,
+      rawSamples: bundle.rawSamples,
+      resampled12kSamples: bundle.resampled12kSamples,
+      topScore: bundle.topScore,
+      rms: bundle.rms,
     }
     self.postMessage(response)
   } catch (error) {
@@ -31,6 +42,11 @@ self.onmessage = (event: MessageEvent<Ft8WorkerRequest>) => {
       requestId,
       results: [],
       candidates: 0,
+      inputRate: sampleRate,
+      rawSamples: samples.length,
+      resampled12kSamples: 0,
+      topScore: 0,
+      rms: 0,
       error: error instanceof Error ? error.message : '解碼失敗',
     }
     self.postMessage(response)

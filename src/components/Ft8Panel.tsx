@@ -13,7 +13,7 @@ import {
   listFt8AudioDevices,
   pickUsbAudioCodec,
   playFt8Waveform,
-  selfTestDecode,
+  selfTestDecodeViaWorker,
   synthesizeFt8Waveform,
   type Ft8Decode,
   type Ft8SlotParity,
@@ -334,25 +334,36 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
 
   const runSelfTest = () => {
     setSelfTesting(true)
-    try {
-      const found = selfTestDecode('CQ VR2YIM OL72', txHz)
-      if (found.length === 0) {
-        setNote('自我迴環失敗：解碼器未找回 CQ VR2YIM OL72')
-        return
+    void (async () => {
+      try {
+        // 48 kHz + DT/頻偏/雜訊，走與實機相同的 Worker 降採樣解碼路徑
+        const { results: found, stats } = await selfTestDecodeViaWorker('CQ VR2YIM OL72', txHz)
+        console.log(
+          `[FT8 RX] inputRate=${stats.inputRate}, rawSamples=${stats.rawSamples}, resampled12kSamples=${stats.resampled12kSamples}, ` +
+            `rms=${stats.rms.toFixed(6)}, candidates=${stats.candidates}, topScore=${stats.topScore.toFixed(3)}, decoded=${found.length} (self-test)`,
+        )
+        if (found.length === 0) {
+          setNote(
+            `自我迴環失敗：12k 樣本 ${stats.resampled12kSamples}、candidates=${stats.candidates}、topScore=${stats.topScore.toFixed(3)}`,
+          )
+          return
+        }
+        setDecodes((prev) => {
+          const stamped = found.map((item) => ({
+            ...item,
+            utc: item.utc === 'TEST' ? formatFt8Utc(Date.now()) : item.utc,
+          }))
+          return [...stamped, ...prev].slice(0, 200)
+        })
+        setNote(
+          `自我迴環成功（48k→12k=${stats.resampled12kSamples}）：${found.map((item) => item.message).join(' · ')}`,
+        )
+      } catch (error) {
+        setNote(error instanceof Error ? error.message : '自我迴環失敗')
+      } finally {
+        setSelfTesting(false)
       }
-      setDecodes((prev) => {
-        const stamped = found.map((item) => ({
-          ...item,
-          utc: item.utc === 'TEST' ? formatFt8Utc(Date.now()) : item.utc,
-        }))
-        return [...stamped, ...prev].slice(0, 200)
-      })
-      setNote(`純 TS 解碼器已就緒：自我迴環成功（${found.map((item) => item.message).join(' · ')}）`)
-    } catch (error) {
-      setNote(error instanceof Error ? error.message : '自我迴環失敗')
-    } finally {
-      setSelfTesting(false)
-    }
+    })()
   }
 
   const onDecodeDoubleClick = (item: Ft8Decode) => {
