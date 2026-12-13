@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { decodeFt8PcmSync, type Ft8DecodeResult } from '../utils/ft8Decoder.ts'
+import { decodeFt8PcmSync, dedupeFt8DecodesByMessage, type Ft8DecodeResult } from '../utils/ft8Decoder.ts'
 
 export type Ft8WorkerRequest = {
   requestId: number
@@ -26,9 +26,11 @@ self.onmessage = (event: MessageEvent<Ft8WorkerRequest>) => {
   const { requestId, samples, sampleRate, utc, maxCandidates, padBeforeS } = event.data
   try {
     const bundle = decodeFt8PcmSync(samples, sampleRate, { utc, maxCandidates, padBeforeS })
+    // 回傳前再保險去重：同週期相同 Message 只留最高 snr
+    const results = dedupeFt8DecodesByMessage(bundle.results)
     const response: Ft8WorkerResponse = {
       requestId,
-      results: bundle.results,
+      results,
       candidates: bundle.candidates,
       inputRate: bundle.inputRate,
       rawSamples: bundle.rawSamples,

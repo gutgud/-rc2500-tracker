@@ -223,18 +223,19 @@ export function synthesizeFt8Waveform(
   return out
 }
 
+/** WSJT-X 標準 Tx1–Tx6：回覆網格／報告／R報告／RR73／73／CQ。 */
 export function buildStandardFt8Messages(station: Ft8StationConfig, dxCall: string, report: string): string[] {
   const me = station.callsign.trim().toUpperCase() || 'VR2YIM'
   const grid = station.grid.trim().toUpperCase() || 'OL72'
   const dx = dxCall.trim().toUpperCase() || 'DX'
   const rst = report.trim() || '+00'
   return [
-    `CQ ${me} ${grid}`,
     `${dx} ${me} ${grid}`,
     `${dx} ${me} ${rst}`,
     `${dx} ${me} R${rst}`,
     `${dx} ${me} RR73`,
     `${dx} ${me} 73`,
+    `CQ ${me} ${grid}`,
   ]
 }
 
