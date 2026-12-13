@@ -48,6 +48,16 @@ const BANDS: { id: string; label: string; mhz: number; mode: RadioMode }[] = [
   { id: '70cm', label: '70cm', mhz: 433, mode: 'FM' },
 ]
 
+const FT8_BANDS: { id: string; label: string; mhz: number; ic705Only?: boolean }[] = [
+  { id: 'ft8-80m', label: '80m', mhz: 3.573 },
+  { id: 'ft8-40m', label: '40m', mhz: 7.074 },
+  { id: 'ft8-20m', label: '20m', mhz: 14.074 },
+  { id: 'ft8-15m', label: '15m', mhz: 21.074 },
+  { id: 'ft8-10m', label: '10m', mhz: 28.074 },
+  { id: 'ft8-6m', label: '6m', mhz: 50.313 },
+  { id: 'ft8-2m', label: '2m', mhz: 144.174, ic705Only: true },
+]
+
 const METER_TICKS = [
   { raw: 0, label: 'S0' },
   { raw: 120, label: 'S9' },
@@ -91,6 +101,8 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   const [splitOn, setSplitOn] = useState(false)
   const [preamp, setPreamp] = useState<PreampLevel>(0)
   const [tunerOn, setTunerOn] = useState(false)
+  const [dataMode, setDataMode] = useState(false)
+  const [jtdxNote, setJtdxNote] = useState<string | null>(null)
   const [att, setAtt] = useState(false)
   const [nb, setNb] = useState(false)
   const [nr, setNr] = useState(false)
@@ -161,7 +173,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   const flushLevelsRef = useRef(() => {})
   const nativeUsbAudioRef = useRef(false)
 
-  if (!isConnected && (holding || latched || transmitting || vfo != null || splitOn || preamp !== 0 || tunerOn || att || nb || nr || sMeterRaw !== null || swrRaw !== null || ritOn || ritHz !== 0 || filter !== 1 || agc !== 'MID' || duplex !== 'SIMPLEX' || toneOn || poMeter != null)) {
+  if (!isConnected && (holding || latched || transmitting || vfo != null || splitOn || preamp !== 0 || tunerOn || dataMode || att || nb || nr || sMeterRaw !== null || swrRaw !== null || ritOn || ritHz !== 0 || filter !== 1 || agc !== 'MID' || duplex !== 'SIMPLEX' || toneOn || poMeter != null)) {
     setHolding(false)
     setLatched(false)
     setTransmitting(false)
@@ -169,6 +181,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
     setSplitOn(false)
     setPreamp(0)
     setTunerOn(false)
+    setDataMode(false)
     setAtt(false)
     setNb(false)
     setNr(false)
@@ -1007,6 +1020,46 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   const is7300 = radio.radioModel === 'IC-7300'
   const modes = is7300 ? IC7300_MODES : ALL_MODES
   const bands = is7300 ? BANDS.filter((band) => band.id !== '2m' && band.id !== '70cm') : BANDS
+  const ft8Bands = FT8_BANDS.filter((band) => !band.ic705Only || !is7300)
+  const jtdxCivAddress = is7300 ? '94' : 'A4'
+
+  const applyFt8Band = (mhz: number) => {
+    void run(async () => {
+      await radio.setFt8Preset(Math.round(mhz * 1e6))
+      setDataMode(true)
+      setPreamp(0)
+      setAtt(false)
+      setNb(false)
+      setNr(false)
+      setFilter(1)
+      setJtdxNote(null)
+    })
+  }
+
+  const toggleDataMode = () => {
+    void runControl(async () => {
+      const next = !dataMode
+      await radio.setDataMode(next, 1)
+      setDataMode(next)
+      setJtdxNote(null)
+    })
+  }
+
+  const releaseForJtdx = () => {
+    monitorWantedRef.current = false
+    setMonitorOn(false)
+    stopMonitor()
+    if (Capacitor.getPlatform() === 'android') {
+      void UsbAudioBridge.stopMonitor().catch(() => {})
+      void UsbAudioBridge.stopTxAudio().catch(() => {})
+    }
+    void stopTxRef.current()
+    void radio.disconnect().then(() => {
+      if (!unmountedRef.current) {
+        setJtdxNote(`串口已釋放，現在可開啟 JTDX 連線至 ${radio.radioModel}`)
+      }
+    })
+  }
 
   return (
     <div className="min-h-0 flex-1 overflow-auto px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" data-testid="ic705-remote">
@@ -1233,6 +1286,58 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
         </div>
 
         <div className="grid gap-3 lg:col-span-4" data-testid="ic705-col-mid">
+        <Block title="FT8 / JTDX" testId="ic705-ft8">
+          <p className="mt-2 text-[11px] leading-4 text-radar-dim">
+            一鍵切到標準 FT8 頻率並進入 USB-D；要用 JTDX 前請先釋放串口，避免兩邊搶同一條 CI-V。
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {ft8Bands.map((band) => {
+              const hz = Math.round(band.mhz * 1e6)
+              const selected = dataMode && radio.mode === 'USB' && radio.frequencyHz != null && Math.abs(radio.frequencyHz - hz) < 1
+              return (
+                <button
+                  key={band.id}
+                  type="button"
+                  className={`min-h-14 flex-col lg:min-h-11 ${selected ? buttonOnClass : buttonClass}`}
+                  data-testid={`ic705-ft8-${band.id}`}
+                  aria-pressed={selected}
+                  disabled={!isConnected || busy}
+                  onClick={() => applyFt8Band(band.mhz)}
+                >
+                  <span>{band.label}</span>
+                  <span className="font-mono text-[10px] tabular-nums">{band.mhz.toFixed(3)}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={`min-h-12 px-3 ${dataMode ? buttonOnClass : buttonClass}`}
+              data-testid="ic705-usb-d"
+              aria-pressed={dataMode}
+              disabled={!isConnected || busy}
+              onClick={toggleDataMode}
+            >
+              USB-D {dataMode ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              className={`min-h-12 px-3 ${buttonPrimaryClass}`}
+              data-testid="ic705-release-jtdx"
+              disabled={busy}
+              onClick={releaseForJtdx}
+            >
+              交給 JTDX（釋放串口與音訊）
+            </button>
+          </div>
+          <div className="mt-3 rounded-md border border-radar-line bg-radar-plot/40 p-2 text-[11px] leading-4 text-radar-dim" data-testid="ic705-jtdx-tips">
+            <p className="font-medium text-radar-ink">JTDX 參數速查（{radio.radioModel}）</p>
+            <p className="mt-1 font-mono tabular-nums">CI-V 地址 {jtdxCivAddress} · 鮑率 19200 · 模式 Data/Pkt · 聲卡 USB Audio CODEC</p>
+          </div>
+          {jtdxNote ? <p className="mt-2 text-[11px] leading-4 text-radar-green" data-testid="ic705-jtdx-note">{jtdxNote}</p> : null}
+        </Block>
+
         <Block
           title="模式"
           extra={(
