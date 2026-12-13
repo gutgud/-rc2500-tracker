@@ -76,7 +76,7 @@ export function Ic705Panel({
       className={`min-w-0 rounded-md border p-3 ${autoTrack && connected && dopplerPush ? 'border-radar-green-line bg-radar-green-soft' : 'border-radar-line bg-radar-surface/40'}`}
       data-testid="civ-panel"
     >
-      <h3 className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">電台控制 (IC-705 CI-V)</h3>
+      <h3 className="text-[11px] tracking-[0.14em] text-radar-mute uppercase">電台控制 ({radio.radioModel} CI-V)</h3>
       <div className="mt-2">
         <Ic705ConnectionBar radio={radio} />
       </div>

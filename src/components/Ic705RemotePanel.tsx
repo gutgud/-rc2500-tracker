@@ -8,7 +8,8 @@ import { radioModeByte, sMeterLabel, swrFromMeter, type AgcSpeed, type Duplex, t
 import { Ic705ConnectionBar } from './Ic705ConnectionBar.tsx'
 import { buttonClass, buttonDangerClass, buttonOnClass, buttonPrimaryClass, fieldClass } from './ui.ts'
 
-const MODES: RadioMode[] = ['FM', 'USB', 'LSB', 'CW', 'AM', 'WFM', 'DV']
+const ALL_MODES: RadioMode[] = ['FM', 'USB', 'LSB', 'CW', 'AM', 'WFM', 'DV']
+const IC7300_MODES: RadioMode[] = ['FM', 'USB', 'LSB', 'CW', 'AM']
 const LEVEL_DEBOUNCE_MS = 150
 const TOT_MS = 180_000
 const METER_FULL_SCALE = 241
@@ -89,6 +90,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   const [vfo, setVfo] = useState<'A' | 'B' | null>(null)
   const [splitOn, setSplitOn] = useState(false)
   const [preamp, setPreamp] = useState<PreampLevel>(0)
+  const [tunerOn, setTunerOn] = useState(false)
   const [att, setAtt] = useState(false)
   const [nb, setNb] = useState(false)
   const [nr, setNr] = useState(false)
@@ -159,13 +161,14 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   const flushLevelsRef = useRef(() => {})
   const nativeUsbAudioRef = useRef(false)
 
-  if (!isConnected && (holding || latched || transmitting || vfo != null || splitOn || preamp !== 0 || att || nb || nr || sMeterRaw !== null || swrRaw !== null || ritOn || ritHz !== 0 || filter !== 1 || agc !== 'MID' || duplex !== 'SIMPLEX' || toneOn || poMeter != null)) {
+  if (!isConnected && (holding || latched || transmitting || vfo != null || splitOn || preamp !== 0 || tunerOn || att || nb || nr || sMeterRaw !== null || swrRaw !== null || ritOn || ritHz !== 0 || filter !== 1 || agc !== 'MID' || duplex !== 'SIMPLEX' || toneOn || poMeter != null)) {
     setHolding(false)
     setLatched(false)
     setTransmitting(false)
     setVfo(null)
     setSplitOn(false)
     setPreamp(0)
+    setTunerOn(false)
     setAtt(false)
     setNb(false)
     setNr(false)
@@ -999,8 +1002,11 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
   }
 
   const pttHot = holding || latched || transmitting
-  const preampLabel = preamp === 0 ? 'OFF' : preamp === 1 ? 'P1' : 'P2'
+  const preampLabel = preamp === 0 ? 'OFF' : preamp === 1 ? 'P.AMP1' : 'P.AMP2'
   const androidUsbAudio = Capacitor.getPlatform() === 'android' && radio.activeTransport === 'usb-otg'
+  const is7300 = radio.radioModel === 'IC-7300'
+  const modes = is7300 ? IC7300_MODES : ALL_MODES
+  const bands = is7300 ? BANDS.filter((band) => band.id !== '2m' && band.id !== '70cm') : BANDS
 
   return (
     <div className="min-h-0 flex-1 overflow-auto px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" data-testid="ic705-remote">
@@ -1177,6 +1183,34 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
               <span>P.AMP</span>
               <span className="font-mono text-[10px]">{preampLabel}</span>
             </ToggleButton>
+            {is7300 ? (
+              <>
+                <ToggleButton
+                  testId="ic705-tuner"
+                  pressed={tunerOn}
+                  disabled={!isConnected}
+                  onClick={() => void runControl(async () => {
+                    const next = !tunerOn
+                    await radio.setTuner(next ? 'ON' : 'OFF')
+                    setTunerOn(next)
+                  })}
+                >
+                  <span>TUNER</span>
+                  <span className="font-mono text-[10px]">{tunerOn ? 'ON' : 'OFF'}</span>
+                </ToggleButton>
+                <ToggleButton
+                  testId="ic705-tune"
+                  pressed={false}
+                  disabled={!isConnected}
+                  onClick={() => void runControl(async () => {
+                    await radio.setTuner('TUNE')
+                    setTunerOn(true)
+                  })}
+                >
+                  TUNE
+                </ToggleButton>
+              </>
+            ) : null}
             <ToggleButton testId="ic705-att" pressed={att} disabled={!isConnected} onClick={() => void runControl(async () => { const next = !att; await radio.setAttenuator(next); setAtt(next) })}>
               ATT
             </ToggleButton>
@@ -1208,7 +1242,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
           )}
         >
           <div className="mt-2 grid grid-cols-4 gap-2">
-            {MODES.map((item) => (
+            {modes.map((item) => (
               <button
                 key={item}
                 type="button"
@@ -1315,7 +1349,7 @@ export function Ic705RemotePanel({ radio }: { radio: Ic705Link }) {
 
         <Block title="波段">
           <div className="mt-2 grid grid-cols-3 gap-2">
-            {BANDS.map((band) => {
+            {bands.map((band) => {
               const selected = radio.mode === band.mode && radio.frequencyHz != null && Math.abs(radio.frequencyHz - Math.round(band.mhz * 1e6)) < 1
               return (
                 <button
@@ -1851,7 +1885,7 @@ function writeMemories(memories: MemoryChannel[]) {
 }
 
 function isRadioMode(value: unknown): value is RadioMode {
-  return typeof value === 'string' && (MODES as readonly string[]).includes(value)
+  return typeof value === 'string' && (ALL_MODES as readonly string[]).includes(value)
 }
 
 function memoryId(): string {

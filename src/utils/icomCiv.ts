@@ -5,13 +5,25 @@ import { UsbCiv } from '../plugins/androidUsbRadio.ts'
 /** IC-705 出廠 CI-V 地址。控制器地址固定為 E0。 */
 export const DEFAULT_IC705_ADDRESS = 0xa4
 
+/** IC-7300 出廠 CI-V 地址。 */
+export const DEFAULT_IC7300_ADDRESS = 0x94
+
 export const IC705_BAUD_RATES = [9600, 19200, 115200] as const
 
 export type Ic705BaudRate = (typeof IC705_BAUD_RATES)[number]
 
 export const DEFAULT_IC705_BAUD: Ic705BaudRate = 19200
 
+export type RadioModel = 'IC-705' | 'IC-7300'
+
+export type TunerState = 'OFF' | 'ON' | 'TUNE'
+
 export type RadioMode = 'LSB' | 'USB' | 'AM' | 'CW' | 'FM' | 'WFM' | 'DV'
+
+export const ICOM_USB_VENDOR_ID = 0x0c26
+export const IC705_USB_PRODUCT_ID = 0x0036
+export const CP210X_USB_VENDOR_ID = 0x10c4
+export const IC7300_USB_PRODUCT_ID = 0xea60
 
 export type PreampLevel = 0 | 1 | 2
 
@@ -51,7 +63,9 @@ const SUB_RF_GAIN = 0x02
 const SUB_SQUELCH = 0x03
 const SUB_RF_POWER = 0x0a
 const SUB_PTT = 0x00
+const SUB_TUNER = 0x01
 const FREQUENCY_DEADBAND_HZ = 10
+const TUNER_BYTE: Record<TunerState, number> = { OFF: 0x00, ON: 0x01, TUNE: 0x02 }
 const FREQUENCY_MIN_INTERVAL_MS = 500
 const READ_TIMEOUT_MS = 800
 
@@ -93,6 +107,7 @@ export type CivSession = {
   setSquelch(percent: number): Promise<void>
   setRfPower(percent: number): Promise<void>
   setPreamp(level: PreampLevel): Promise<void>
+  setTuner(state: TunerState): Promise<void>
   setAttenuator(on: boolean): Promise<void>
   setNb(on: boolean): Promise<void>
   setNr(on: boolean): Promise<void>
@@ -308,7 +323,13 @@ async function openWebSerial(options: {
   onDisconnect?: (message: string) => void
 }): Promise<CivSession> {
   if (!civAvailable()) throw new Error('這個瀏覽器沒有 Web Serial')
-  const port = await navigator.serial.requestPort()
+  // 同時允許 Icom 原生 USB（IC-705）與 Silicon Labs CP210x（IC-7300）。
+  const port = await navigator.serial.requestPort({
+    filters: [
+      { usbVendorId: ICOM_USB_VENDOR_ID },
+      { usbVendorId: CP210X_USB_VENDOR_ID },
+    ],
+  })
   await port.open({ baudRate: options.baudRate, dataBits: 8, stopBits: 1, parity: 'none' })
   try {
     await port.setSignals({ dataTerminalReady: true, requestToSend: true })
@@ -772,6 +793,11 @@ function bindSession(
     setPreamp(level) {
       if (level !== 0 && level !== 1 && level !== 2) throw new Error('前級只能是 0、1 或 2')
       return command([CMD_FUNCTION, 0x02, level])
+    },
+    setTuner(state) {
+      const byte = TUNER_BYTE[state]
+      if (byte == null) throw new Error('天調只能是 OFF、ON 或 TUNE')
+      return command([CMD_PTT, SUB_TUNER, byte])
     },
     setAttenuator(on) {
       return command([CMD_ATTENUATOR, on ? 0x20 : 0x00])
