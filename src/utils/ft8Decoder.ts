@@ -35,6 +35,28 @@ export type Ft8DecodeResult = {
   message: string
 }
 
+/** 標準化訊息字串：去多餘空白並轉大寫，供同週期去重鍵值。 */
+export function normalizeFt8Message(message: string): string {
+  return message.trim().toUpperCase().replace(/\s+/g, ' ')
+}
+
+/**
+ * 同一 UTC 15 秒週期內，以標準化 Message 去重，只保留 snr 最高的一筆。
+ * （CRC-14 已通過的結果才會進入此列表。）
+ */
+export function dedupeFt8DecodesByMessage(results: Ft8DecodeResult[]): Ft8DecodeResult[] {
+  const best = new Map<string, Ft8DecodeResult>()
+  for (const item of results) {
+    const key = normalizeFt8Message(item.message)
+    if (!key) continue
+    const prev = best.get(key)
+    if (!prev || item.snrDb > prev.snrDb) {
+      best.set(key, { ...item, message: key })
+    }
+  }
+  return [...best.values()].sort((a, b) => a.freqHz - b.freqHz || b.snrDb - a.snrDb)
+}
+
 function nchar(ch: string, table: 'alnum_space' | 'alnum' | 'digit' | 'letter_space'): number {
   if (table === 'digit') return ch >= '0' && ch <= '9' ? ch.charCodeAt(0) - 48 : -1
   if (table === 'letter_space') {
@@ -606,7 +628,6 @@ export function decodeFt8PcmSync(
   }
   const topScore = top[0]?.score ?? 0
   const out: Ft8DecodeResult[] = []
-  const seen = new Set<string>()
   const scoreFloor = topScore > 0 ? topScore * 0.35 : 0
   for (const cand of top) {
     if (cand.score < scoreFloor) continue
@@ -615,9 +636,6 @@ export function decodeFt8PcmSync(
     if (!bits91) continue
     const message = unpackFt8Message77(bits91.slice(0, 77))
     if (!message) continue
-    const key = `${Math.round(cand.freq)}|${message}`
-    if (seen.has(key)) continue
-    seen.add(key)
     const snrDb = Math.round(10 * Math.log10(Math.max(1e-12, cand.score) / (noise * noise * 1e3)) * 10) / 10
     const dtReport = cand.dt - padBeforeS
     out.push({
@@ -629,7 +647,8 @@ export function decodeFt8PcmSync(
     })
   }
   return {
-    results: out,
+    // 同週期相同 Message（不同頻率候選）只留最高 snr
+    results: dedupeFt8DecodesByMessage(out),
     candidates: top.length,
     inputRate,
     rawSamples,
