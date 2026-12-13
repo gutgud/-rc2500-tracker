@@ -14,6 +14,22 @@ export type Ic705BaudRate = (typeof IC705_BAUD_RATES)[number]
 
 export const DEFAULT_IC705_BAUD: Ic705BaudRate = 19200
 
+/** FT8 等模式可關閉高頻 [CI-V]/[METER] console，避免洗版。 */
+let civConsoleQuiet = false
+
+export function setCivConsoleQuiet(quiet: boolean): void {
+  civConsoleQuiet = quiet
+}
+
+export function isCivConsoleQuiet(): boolean {
+  return civConsoleQuiet
+}
+
+function civLog(...args: unknown[]): void {
+  if (civConsoleQuiet) return
+  console.log(...args)
+}
+
 export type RadioModel = 'IC-705' | 'IC-7300'
 
 export type TunerState = 'OFF' | 'ON' | 'TUNE'
@@ -651,7 +667,7 @@ function bindSession(
   }
 
   const send = async (bytes: number[]) => {
-    console.log('[CI-V TX]', Array.from(bytes).map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
+    civLog('[CI-V TX]', Array.from(bytes).map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
     await writeBytes(bytes)
   }
 
@@ -727,7 +743,7 @@ function bindSession(
           civFrame(options.civAddress, [CMD_METER, SUB_S_METER]),
         )
         const raw = meterRaw(data)
-        console.log('[METER] S raw =', raw)
+        civLog('[METER] S raw =', raw)
         return raw
       })
     },
@@ -738,7 +754,7 @@ function bindSession(
           civFrame(options.civAddress, [CMD_METER, SUB_SWR]),
         )
         const raw = meterRaw(data)
-        console.log('[METER] SWR raw =', raw)
+        civLog('[METER] SWR raw =', raw)
         return raw
       })
     },
@@ -893,7 +909,7 @@ function createReplyBus(civAddress: number) {
   }
 
   const dispatch = (frame: number[]) => {
-    console.log('[CI-V RX]', frame.map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
+    civLog('[CI-V RX]', frame.map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '))
     if (!pendingMatcher || !matches(frame, pendingMatcher)) return
     window.clearTimeout(timer)
     const current = pendingMatcher

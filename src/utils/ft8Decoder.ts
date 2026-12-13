@@ -457,6 +457,12 @@ function formatUtcNow(): string {
   return `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}${String(d.getUTCSeconds()).padStart(2, '0')}`
 }
 
+export type Ft8DecodeBundle = {
+  results: Ft8DecodeResult[]
+  /** Costas 搜尋後去重的候選數。 */
+  candidates: number
+}
+
 /**
  * 解碼 15 秒 PCM（12 kHz 或可降採樣來源）。
  * 在 200–3000 Hz 搜尋 Costas 候選，LDPC + CRC-14 通過後解包 i3=1 標準訊息。
@@ -465,7 +471,7 @@ export function decodeFt8PcmSync(
   samples: Float32Array,
   sampleRate = FT8_RX_RATE,
   options?: { utc?: string; maxCandidates?: number },
-): Ft8DecodeResult[] {
+): Ft8DecodeBundle {
   const pcm = downsampleTo12k(samples, sampleRate)
   const rate = FT8_RX_RATE
   const noise = noiseFloor(pcm)
@@ -521,7 +527,7 @@ export function decodeFt8PcmSync(
       message,
     })
   }
-  return out
+  return { results: out, candidates: top.length }
 }
 
 export async function decodeFt8Pcm(
@@ -529,7 +535,7 @@ export async function decodeFt8Pcm(
   sampleRate = FT8_RX_RATE,
   options?: { utc?: string; maxCandidates?: number },
 ): Promise<Ft8DecodeResult[]> {
-  return decodeFt8PcmSync(samples, sampleRate, options)
+  return decodeFt8PcmSync(samples, sampleRate, options).results
 }
 
 /** 自我迴環：合成訊息音訊再解碼，確認編解碼鏈路。 */
@@ -553,7 +559,7 @@ export function selfTestDecode(message = 'CQ VR2YIM OL72', baseHz = 1500): Ft8De
   const llr = softDemodLlr(slot, FT8_RX_RATE, 0, baseHz)
   const bits91 = ldpcDecode(llr, 30)
   const direct = bits91 ? unpackFt8Message77(bits91.slice(0, 77)) : null
-  const searched = decodeFt8PcmSync(slot, FT8_RX_RATE, { utc: 'TEST', maxCandidates: 24 })
+  const searched = decodeFt8PcmSync(slot, FT8_RX_RATE, { utc: 'TEST', maxCandidates: 24 }).results
   if (direct) {
     const hit = searched.some((item) => item.message === direct)
     if (!hit) {

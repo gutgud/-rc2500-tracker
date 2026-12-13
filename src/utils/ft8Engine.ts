@@ -215,20 +215,33 @@ export async function decodeFt8Pcm(
   sampleRate: number = FT8_RX_SAMPLE_RATE,
   utc?: string,
 ): Promise<Ft8Decode[]> {
-  if (!sharedDecodeClient) return decodeFt8PcmSync(samples, sampleRate, { utc })
-  return sharedDecodeClient.decode(samples, sampleRate, utc)
+  if (!sharedDecodeClient) return decodeFt8PcmSync(samples, sampleRate, { utc }).results
+  const job = await sharedDecodeClient.decode(samples, sampleRate, utc)
+  return job.results
 }
 
-/** 15 秒接收緩衝：以 12 kHz 累積 PCM，於週期 13.2s 交 Worker 解碼。 */
+/**
+ * 15 秒接收緩衝：以 AudioContext 原生 sampleRate 累積 PCM，
+ * 於 UTC 時隙約 13.2s 降採樣至 12 kHz 後交 Worker 解碼。
+ *
+ * Chrome 陷阱：gain=0 會被優化掉，ScriptProcessor 不再觸發；
+ * 必須 source→錄音節點→微增益→destination，並以牆鐘計時器觸發解碼。
+ */
 export class Ft8RxSlotRecorder {
   private context: AudioContext | null = null
   private processor: ScriptProcessorNode | null = null
+  private mute: GainNode | null = null
   private source: MediaStreamAudioSourceNode | null = null
   private stream: MediaStream | null = null
-  private samples: number[] = []
+  /** 環形緩衝（原生 sampleRate）。 */
+  private ring: Float32Array | null = null
+  private writePos = 0
+  private filled = 0
   private slotStartMs = 0
   private decodeArmed = true
+  private decoding = false
   private running = false
+  private processCount = 0
   onDecode: ((decodes: Ft8Decode[], slotStartMs: number) => void) | null = null
   onSpectrum: ((bins: Float32Array) => void) | null = null
   /** 即時輸入電平（dBFS，約 -80…0）。 */
@@ -236,55 +249,64 @@ export class Ft8RxSlotRecorder {
   private analyser: AnalyserNode | null = null
   private timeDomain: Float32Array<ArrayBuffer> | null = null
   private raf = 0
+  private slotTimer = 0
   private client = new Ft8DecodeClient()
 
   async start(inputDeviceId?: string): Promise<void> {
     await this.stop()
     this.stream = await navigator.mediaDevices.getUserMedia(rawAudioMediaConstraints(inputDeviceId))
     await enforceRawAudioTracks(this.stream)
-    this.context = new AudioContext({ sampleRate: FT8_RX_SAMPLE_RATE })
+    // 使用瀏覽器原生 sampleRate（通常 48 kHz）；強制 12 kHz 在 Chrome 易出問題。
+    this.context = new AudioContext()
     if (this.context.state === 'suspended') await this.context.resume()
+    const sampleRate = this.context.sampleRate
+    const capacity = Math.ceil(sampleRate * (FT8_SLOT_S + 1))
+    this.ring = new Float32Array(capacity)
+    this.writePos = 0
+    this.filled = 0
+
     this.source = this.context.createMediaStreamSource(this.stream)
     this.analyser = this.context.createAnalyser()
     this.analyser.fftSize = 2048
     this.analyser.smoothingTimeConstant = 0.35
     this.timeDomain = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4))
-    this.source.connect(this.analyser)
-    // ScriptProcessor 仍廣泛可用；之後可換 AudioWorklet。
+
+    // ScriptProcessor：必須接到 destination 才會持續觸發。
     const processor = this.context.createScriptProcessor(4096, 1, 1)
     this.processor = processor
+    this.mute = this.context.createGain()
+    // 不可為 0：Chrome 會把靜音子圖整段優化掉，onaudioprocess 停止。
+    this.mute.gain.value = 1e-7
+
     this.slotStartMs = ft8SlotState().slotStartMs
-    this.samples = []
     this.decodeArmed = true
+    this.decoding = false
     this.running = true
+    this.processCount = 0
+
     processor.onaudioprocess = (event) => {
-      if (!this.running) return
+      if (!this.running || !this.ring) return
+      this.processCount += 1
       const input = event.inputBuffer.getChannelData(0)
-      const now = Date.now()
-      const slot = ft8SlotState(now)
-      if (slot.slotStartMs !== this.slotStartMs) {
-        this.slotStartMs = slot.slotStartMs
-        this.samples = []
-        this.decodeArmed = true
-      }
-      for (let i = 0; i < input.length; i += 1) this.samples.push(input[i] ?? 0)
-      const need = Math.ceil(FT8_RX_SAMPLE_RATE * FT8_SLOT_S)
-      if (this.samples.length > need) this.samples.splice(0, this.samples.length - need)
-      if (this.decodeArmed && slot.elapsedS >= FT8_DECODE_AT_S) {
-        this.decodeArmed = false
-        const pcm = Float32Array.from(this.samples.slice(0, Math.ceil(FT8_RX_SAMPLE_RATE * FT8_DECODE_AT_S)))
-        const utc = formatFt8Utc(this.slotStartMs)
-        void this.client.decode(pcm, FT8_RX_SAMPLE_RATE, utc).then((decodes) => {
-          this.onDecode?.(decodes, this.slotStartMs)
-        })
-      }
+      this.appendSamples(input)
+      // 輸出保持近乎靜音，避免迴授。
+      event.outputBuffer.getChannelData(0).fill(0)
     }
-    // 靜音接到 destination，讓 ScriptProcessor 持續觸發且不迴授監聽。
-    const mute = this.context.createGain()
-    mute.gain.value = 0
-    this.analyser.connect(processor)
-    processor.connect(mute)
-    mute.connect(this.context.destination)
+
+    // 完整鏈路：Source → Processor → silentGain → destination
+    // Analyser 並行接上，只供瀑布圖／電平錶。
+    this.source.connect(processor)
+    this.source.connect(this.analyser)
+    processor.connect(this.mute)
+    this.mute.connect(this.context.destination)
+
+    const track = this.stream.getAudioTracks()[0]
+    console.log('[FT8 AUDIO] 已啟動', {
+      sampleRate,
+      trackSettings: track?.getSettings?.() ?? null,
+      trackLabel: track?.label ?? null,
+      constraints: track?.getConstraints?.() ?? null,
+    })
 
     const pumpSpectrum = () => {
       if (!this.running || !this.analyser || !this.timeDomain) return
@@ -296,14 +318,91 @@ export class Ft8RxSlotRecorder {
       this.raf = window.requestAnimationFrame(pumpSpectrum)
     }
     this.raf = window.requestAnimationFrame(pumpSpectrum)
+
+    // 牆鐘觸發：不依賴 ScriptProcessor 回呼時機，確保每時隙約 13.2s 解碼一次。
+    this.slotTimer = window.setInterval(() => {
+      void this.maybeDecodeSlot()
+    }, 100)
+  }
+
+  private appendSamples(input: ArrayLike<number>): void {
+    if (!this.ring) return
+    const n = input.length
+    const cap = this.ring.length
+    for (let i = 0; i < n; i += 1) {
+      this.ring[this.writePos] = input[i] ?? 0
+      this.writePos += 1
+      if (this.writePos >= cap) this.writePos = 0
+    }
+    this.filled = Math.min(cap, this.filled + n)
+  }
+
+  private copyRecent(count: number): Float32Array {
+    const out = new Float32Array(count)
+    if (!this.ring || this.filled <= 0) return out
+    const cap = this.ring.length
+    const available = Math.min(count, this.filled)
+    let readPos = this.writePos - available
+    if (readPos < 0) readPos += cap
+    for (let i = count - available; i < count; i += 1) {
+      out[i] = this.ring[readPos] ?? 0
+      readPos += 1
+      if (readPos >= cap) readPos = 0
+    }
+    return out
+  }
+
+  private async maybeDecodeSlot(): Promise<void> {
+    if (!this.running || !this.context) return
+    const now = Date.now()
+    const slot = ft8SlotState(now)
+    if (slot.slotStartMs !== this.slotStartMs) {
+      this.slotStartMs = slot.slotStartMs
+      this.decodeArmed = true
+    }
+    if (!this.decodeArmed || this.decoding) return
+    if (slot.elapsedS < FT8_DECODE_AT_S) return
+    this.decodeArmed = false
+    this.decoding = true
+    const sampleRate = this.context.sampleRate
+    const need = Math.ceil(sampleRate * FT8_DECODE_AT_S)
+    const pcm = this.copyRecent(need)
+    const rms = Math.sqrt(
+      pcm.reduce((sum, v) => sum + v * v, 0) / Math.max(1, pcm.length),
+    )
+    const utc = formatFt8Utc(this.slotStartMs)
+    const slotStartMs = this.slotStartMs
+    try {
+      const job = await this.client.decode(pcm, sampleRate, utc)
+      console.log(
+        `[FT8 RX] samples=${pcm.length}, rms=${rms.toFixed(6)}, candidates=${job.candidates}, decoded=${job.results.length}` +
+          (this.processCount === 0 ? ' (警告: ScriptProcessor 尚未觸發)' : ''),
+      )
+      this.onDecode?.(job.results, slotStartMs)
+    } catch (error) {
+      console.log(
+        `[FT8 RX] samples=${pcm.length}, rms=${rms.toFixed(6)}, candidates=0, decoded=0 error=${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    } finally {
+      this.decoding = false
+    }
   }
 
   async stop(): Promise<void> {
     this.running = false
     if (this.raf) window.cancelAnimationFrame(this.raf)
     this.raf = 0
+    if (this.slotTimer) window.clearInterval(this.slotTimer)
+    this.slotTimer = 0
     try {
       this.processor?.disconnect()
+    } catch {
+      // ignore
+    }
+    try {
+      this.mute?.disconnect()
     } catch {
       // ignore
     }
@@ -318,9 +417,13 @@ export class Ft8RxSlotRecorder {
       // ignore
     }
     this.processor = null
+    this.mute = null
     this.source = null
     this.analyser = null
     this.timeDomain = null
+    this.ring = null
+    this.writePos = 0
+    this.filled = 0
     this.onLevelDb?.(-80)
     this.stream?.getTracks().forEach((track) => track.stop())
     this.stream = null
@@ -328,7 +431,6 @@ export class Ft8RxSlotRecorder {
       await this.context.close().catch(() => {})
       this.context = null
     }
-    this.samples = []
     this.client.terminate()
     this.client = new Ft8DecodeClient()
   }
