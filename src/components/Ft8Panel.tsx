@@ -85,6 +85,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
   const [txDeviceId, setTxDeviceId] = useState('')
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([])
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([])
+  const [inputLevelDb, setInputLevelDb] = useState(-80)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const waterfallRef = useRef<Uint8ClampedArray[]>([])
@@ -202,14 +203,19 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
       ctx.lineTo(txX, WATERFALL_ROWS)
       ctx.stroke()
     }
+    recorder.onLevelDb = (dbFs) => {
+      setInputLevelDb(dbFs)
+    }
 
     void recorder.start(rxDeviceId || undefined).catch((error: unknown) => {
+      setInputLevelDb(-80)
       setNote(error instanceof Error ? error.message : '無法開啟接收音訊')
     })
 
     return () => {
       void recorder.stop()
       recorderRef.current = null
+      setInputLevelDb(-80)
     }
   }, [rxDeviceId])
 
@@ -422,7 +428,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
               data-testid="ft8-waterfall-canvas"
               onClick={onWaterfallClick}
             />
-            <div className="mt-2 grid gap-2 md:grid-cols-2">
+            <div className="mt-2 grid gap-2 md:grid-cols-[1fr_1fr_minmax(180px,220px)]">
               <label className="text-[11px] text-radar-dim">
                 接收輸入（USB Audio CODEC）
                 <select className={`${fieldClass} mt-1 text-xs`} data-testid="ft8-rx-device" value={rxDeviceId} onChange={(e) => setRxDeviceId(e.target.value)}>
@@ -441,6 +447,24 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
                   ))}
                 </select>
               </label>
+              <div className="text-[11px] text-radar-dim" data-testid="ft8-input-level">
+                <div className="flex items-center justify-between gap-2">
+                  <span>輸入電平</span>
+                  <span className="font-mono tabular-nums text-radar-ink" data-testid="ft8-input-level-db">
+                    {inputLevelDb <= -79.5 ? '— dB' : `${inputLevelDb.toFixed(1)} dB`}
+                  </span>
+                </div>
+                <div className="mt-1 h-3 overflow-hidden rounded bg-radar-plot" aria-hidden>
+                  <div
+                    className={`h-full transition-[width] duration-75 ${
+                      inputLevelDb > -6 ? 'bg-radar-red' : inputLevelDb > -20 ? 'bg-radar-amber' : 'bg-radar-green'
+                    }`}
+                    style={{ width: `${Math.round(Math.min(1, Math.max(0, (inputLevelDb + 80) / 80)) * 100)}%` }}
+                    data-testid="ft8-input-level-bar"
+                  />
+                </div>
+                <p className="mt-1 text-[10px] leading-3 text-radar-mute">AEC／NS／AGC 已關閉 · 單聲道原始 PCM</p>
+              </div>
             </div>
           </section>
 

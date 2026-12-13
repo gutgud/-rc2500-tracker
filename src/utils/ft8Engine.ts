@@ -8,6 +8,11 @@ import {
   selfTestDecode,
   type Ft8DecodeResult,
 } from './ft8Decoder.ts'
+import {
+  enforceRawAudioTracks,
+  pcmLevelDbFs,
+  rawAudioMediaConstraints,
+} from './rawAudioConstraints.ts'
 
 export const FT8_SYMBOL_RATE = 6.25
 export const FT8_TONE_SPACING_HZ = 6.25
@@ -226,24 +231,24 @@ export class Ft8RxSlotRecorder {
   private running = false
   onDecode: ((decodes: Ft8Decode[], slotStartMs: number) => void) | null = null
   onSpectrum: ((bins: Float32Array) => void) | null = null
+  /** 即時輸入電平（dBFS，約 -80…0）。 */
+  onLevelDb: ((dbFs: number) => void) | null = null
   private analyser: AnalyserNode | null = null
+  private timeDomain: Float32Array<ArrayBuffer> | null = null
   private raf = 0
   private client = new Ft8DecodeClient()
 
   async start(inputDeviceId?: string): Promise<void> {
     await this.stop()
-    const constraints: MediaStreamConstraints = {
-      audio: inputDeviceId
-        ? { deviceId: { exact: inputDeviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-        : { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    }
-    this.stream = await navigator.mediaDevices.getUserMedia(constraints)
+    this.stream = await navigator.mediaDevices.getUserMedia(rawAudioMediaConstraints(inputDeviceId))
+    await enforceRawAudioTracks(this.stream)
     this.context = new AudioContext({ sampleRate: FT8_RX_SAMPLE_RATE })
     if (this.context.state === 'suspended') await this.context.resume()
     this.source = this.context.createMediaStreamSource(this.stream)
     this.analyser = this.context.createAnalyser()
     this.analyser.fftSize = 2048
     this.analyser.smoothingTimeConstant = 0.35
+    this.timeDomain = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4))
     this.source.connect(this.analyser)
     // ScriptProcessor 仍廣泛可用；之後可換 AudioWorklet。
     const processor = this.context.createScriptProcessor(4096, 1, 1)
@@ -282,10 +287,12 @@ export class Ft8RxSlotRecorder {
     mute.connect(this.context.destination)
 
     const pumpSpectrum = () => {
-      if (!this.running || !this.analyser) return
+      if (!this.running || !this.analyser || !this.timeDomain) return
       const bins = new Float32Array(this.analyser.frequencyBinCount)
       this.analyser.getFloatFrequencyData(bins)
       this.onSpectrum?.(bins)
+      this.analyser.getFloatTimeDomainData(this.timeDomain)
+      this.onLevelDb?.(pcmLevelDbFs(this.timeDomain))
       this.raf = window.requestAnimationFrame(pumpSpectrum)
     }
     this.raf = window.requestAnimationFrame(pumpSpectrum)
@@ -313,6 +320,8 @@ export class Ft8RxSlotRecorder {
     this.processor = null
     this.source = null
     this.analyser = null
+    this.timeDomain = null
+    this.onLevelDb?.(-80)
     this.stream?.getTracks().forEach((track) => track.stop())
     this.stream = null
     if (this.context) {
