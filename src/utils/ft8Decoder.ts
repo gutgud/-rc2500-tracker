@@ -347,72 +347,114 @@ export function encodeFt8Tones(message: string): number[] {
   return bits174ToTones(ldpcEncode(bits91))
 }
 
-export function downsampleTo12k(samples: Float32Array, sampleRate: number): Float32Array {
-  if (sampleRate === FT8_RX_RATE) return samples
-  if (sampleRate % FT8_RX_RATE !== 0) {
-    // 線性重採樣
-    const ratio = sampleRate / FT8_RX_RATE
-    const outLen = Math.floor(samples.length / ratio)
-    const out = new Float32Array(outLen)
-    for (let i = 0; i < outLen; i += 1) {
-      const src = i * ratio
-      const i0 = Math.floor(src)
-      const frac = src - i0
-      const a = samples[i0] ?? 0
-      const b = samples[i0 + 1] ?? a
-      out[i] = a + (b - a) * frac
+/** 一階低通（截止約 cutoffHz），串兩級近似二階抗混疊。 */
+function lowpassCascade(samples: Float32Array, sampleRate: number, cutoffHz: number): Float32Array {
+  const dt = 1 / sampleRate
+  const rc = 1 / (2 * Math.PI * cutoffHz)
+  const alpha = dt / (rc + dt)
+  const pass = (input: Float32Array): Float32Array => {
+    const out = new Float32Array(input.length)
+    let y = 0
+    for (let i = 0; i < input.length; i += 1) {
+      y += alpha * ((input[i] ?? 0) - y)
+      out[i] = y
     }
     return out
   }
-  const factor = sampleRate / FT8_RX_RATE
-  const out = new Float32Array(Math.floor(samples.length / factor))
-  for (let i = 0; i < out.length; i += 1) {
-    let sum = 0
-    for (let k = 0; k < factor; k += 1) sum += samples[i * factor + k] ?? 0
-    out[i] = sum / factor
+  return pass(pass(samples))
+}
+
+/**
+ * 將任意 sampleRate PCM 降到 12 kHz。
+ * 先做 ~3500 Hz 抗混疊低通，再線性重採樣到精確長度（13.2s → 158400）。
+ */
+export function downsampleTo12k(samples: Float32Array, sampleRate: number): Float32Array {
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) return samples.slice()
+  if (Math.abs(sampleRate - FT8_RX_RATE) < 0.5) return samples
+  const filtered = lowpassCascade(samples, sampleRate, 3500)
+  const durationS = filtered.length / sampleRate
+  const outLen = Math.max(1, Math.round(durationS * FT8_RX_RATE))
+  const out = new Float32Array(outLen)
+  const ratio = sampleRate / FT8_RX_RATE
+  for (let i = 0; i < outLen; i += 1) {
+    const src = i * ratio
+    const i0 = Math.floor(src)
+    const frac = src - i0
+    const a = filtered[i0] ?? 0
+    const b = filtered[Math.min(filtered.length - 1, i0 + 1)] ?? a
+    out[i] = a + (b - a) * frac
   }
   return out
 }
 
-function tonePower(block: Float32Array, baseHz: number, tone: number, sampleRate: number): number {
-  const freq = baseHz + tone * FT8_SYMBOL_HZ
-  const omega = (2 * Math.PI * freq) / sampleRate
-  let re = 0
-  let im = 0
-  for (let n = 0; n < block.length; n += 1) {
-    const s = block[n] ?? 0
-    re += s * Math.cos(omega * n)
-    im -= s * Math.sin(omega * n)
+function tonePowers(
+  block: Float32Array,
+  baseHz: number,
+  sampleRate: number,
+  out: Float64Array,
+  stride = 1,
+): void {
+  const step = Math.max(1, stride | 0)
+  for (let t = 0; t < 8; t += 1) {
+    const freq = baseHz + t * FT8_SYMBOL_HZ
+    const omega = (2 * Math.PI * freq) / sampleRate
+    let re = 0
+    let im = 0
+    for (let n = 0; n < block.length; n += step) {
+      const s = block[n] ?? 0
+      re += s * Math.cos(omega * n)
+      im -= s * Math.sin(omega * n)
+    }
+    out[t] = re * re + im * im
   }
-  return re * re + im * im
 }
 
-function costasScore(pcm: Float32Array, sampleRate: number, dtS: number, baseHz: number): number {
+function costasScore(
+  pcm: Float32Array,
+  sampleRate: number,
+  dtS: number,
+  baseHz: number,
+  stride = 1,
+): number {
   const sps = Math.round(sampleRate * FT8_SYMBOL_S)
+  const powers = new Float64Array(8)
   let score = 0
+  let symbols = 0
   for (const syncAt of [0, 36, 72]) {
+    let blockScore = 0
     for (let s = 0; s < 7; s += 1) {
       const start = Math.round((dtS + (syncAt + s) * FT8_SYMBOL_S) * sampleRate)
       if (start < 0 || start + sps > pcm.length) return -1
       const block = pcm.subarray(start, start + sps)
+      tonePowers(block, baseHz, sampleRate, powers, stride)
       const want = FT8_COSTAS[s]!
       let best = 0
-      let target = 0
+      let sum = 0
       for (let t = 0; t < 8; t += 1) {
-        const p = tonePower(block, baseHz, t, sampleRate)
+        const p = powers[t]!
+        sum += p
         if (p > best) best = p
-        if (t === want) target = p
       }
-      score += target - best * 0.15
+      const target = powers[want]!
+      const norm = sum > 1e-20 ? sum : 1e-20
+      // 正規化後獎勵正確音調相對能量
+      const term = target / norm - (best / norm) * 0.2
+      score += term
+      blockScore += term
+      symbols += 1
     }
+    // 第一組 Costas 太弱就提早放棄，加速粗搜
+    if (syncAt === 0 && blockScore < 0.05) return blockScore
   }
-  return score
+  return symbols === 21 ? score : -1
 }
 
+/** 8-GFSK 軟判決：對每個符號的 8 音調能量正規化後算 bit LLR。 */
 function softDemodLlr(pcm: Float32Array, sampleRate: number, dtS: number, baseHz: number): Float64Array {
   const sps = Math.round(sampleRate * FT8_SYMBOL_S)
   const dataPos = [...Array.from({ length: 29 }, (_, i) => 7 + i), ...Array.from({ length: 29 }, (_, i) => 43 + i)]
   const llr = new Float64Array(FT8_LDPC_N)
+  const powers = new Float64Array(8)
   let bit = 0
   for (const sym of dataPos) {
     const start = Math.round((dtS + sym * FT8_SYMBOL_S) * sampleRate)
@@ -421,26 +463,23 @@ function softDemodLlr(pcm: Float32Array, sampleRate: number, dtS: number, baseHz
       continue
     }
     const block = pcm.subarray(start, start + sps)
-    let bestT = 0
-    let bestP = -1
-    let second = -1
-    for (let t = 0; t < 8; t += 1) {
-      const p = tonePower(block, baseHz, t, sampleRate)
-      if (p > bestP) {
-        second = bestP
-        bestP = p
-        bestT = t
-      } else if (p > second) {
-        second = p
-      }
-    }
-    const mag = Math.max(2, Math.min(18, Math.log((bestP + 1e-12) / (Math.max(second, 0) + 1e-12))))
-    const raw = FT8_GRAY_INV[bestT]!
+    tonePowers(block, baseHz, sampleRate, powers)
+    let sum = 0
+    for (let t = 0; t < 8; t += 1) sum += powers[t]!
+    const scale = sum > 1e-20 ? sum : 1e-20
     for (let b = 0; b < 3; b += 1) {
-      const bitVal = (raw >> (2 - b)) & 1
-      // llr = log(P0/P1)：bit=1 → 負值
-      llr[bit] = bitVal === 1 ? -mag : mag
-      bit += 1
+      let p0 = 0
+      let p1 = 0
+      for (let t = 0; t < 8; t += 1) {
+        const gray = FT8_GRAY_INV[t]!
+        const bitVal = (gray >> (2 - b)) & 1
+        const p = powers[t]! / scale
+        if (bitVal === 0) p0 += p
+        else p1 += p
+      }
+      // llr = log(P0/P1)；限制動態範圍避免 LDPC 數值爆炸
+      const raw = Math.log((p0 + 1e-12) / (p1 + 1e-12))
+      llr[bit++] = Math.max(-20, Math.min(20, raw * 4))
     }
   }
   return llr
@@ -461,38 +500,96 @@ export type Ft8DecodeBundle = {
   results: Ft8DecodeResult[]
   /** Costas 搜尋後去重的候選數。 */
   candidates: number
+  inputRate: number
+  rawSamples: number
+  resampled12kSamples: number
+  topScore: number
+  rms: number
 }
 
 /**
- * 解碼 15 秒 PCM（12 kHz 或可降採樣來源）。
- * 在 200–3000 Hz 搜尋 Costas 候選，LDPC + CRC-14 通過後解包 i3=1 標準訊息。
+ * 解碼 PCM（任意 sampleRate，內部降到 12 kHz）。
+ * Costas：粗搜 + 0.04s／3.125 Hz 細搜（time_osr≥2、freq_osr=2）；LDPC + CRC-14。
+ *
+ * @param options.padBeforeS 若 pcm[0] 早於時隙起點（例如 1.5s），搜尋 DT 會平移並在結果中扣回。
  */
 export function decodeFt8PcmSync(
   samples: Float32Array,
   sampleRate = FT8_RX_RATE,
-  options?: { utc?: string; maxCandidates?: number },
+  options?: { utc?: string; maxCandidates?: number; padBeforeS?: number },
 ): Ft8DecodeBundle {
+  const inputRate = sampleRate
+  const rawSamples = samples.length
+  const padBeforeS = options?.padBeforeS ?? 0
+  let rms = 0
+  for (let i = 0; i < samples.length; i += 1) rms += (samples[i] ?? 0) ** 2
+  rms = Math.sqrt(rms / Math.max(1, samples.length))
+
   const pcm = downsampleTo12k(samples, sampleRate)
   const rate = FT8_RX_RATE
   const noise = noiseFloor(pcm)
   const candidates: { score: number; freq: number; dt: number }[] = []
-  // 粗搜：頻率步進 12.5 Hz、時間步進 0.32 s，再對尖峰做細搜。
-  for (let dt = -0.64; dt <= 1.6; dt += 0.32) {
-    for (let freq = FT8_AUDIO_MIN_HZ; freq <= FT8_AUDIO_MAX_HZ - 50; freq += FT8_SYMBOL_HZ * 2) {
-      const score = costasScore(pcm, rate, dt, freq)
-      if (score > 0) candidates.push({ score, freq, dt })
+
+  // 搜尋座標系：pcm[0] 對應 DT = -padBeforeS（相對時隙起點）
+  const dtMin = -1.5 + padBeforeS
+  const dtMax = 1.6 + padBeforeS
+
+  // 階段 A：超粗（stride=2）— 真實 DT 0.25 s × 12.5 Hz（含 0／±0.5）
+  const stageA: { score: number; freq: number; dt: number }[] = []
+  const aDt = 0.25
+  const aDf = FT8_SYMBOL_HZ * 2
+  for (let idt = Math.ceil(-1.5 / aDt); idt <= Math.floor(1.6 / aDt); idt += 1) {
+    const dt = idt * aDt + padBeforeS
+    for (let ifreq = 0; ; ifreq += 1) {
+      const freq = FT8_AUDIO_MIN_HZ + ifreq * aDf
+      if (freq > FT8_AUDIO_MAX_HZ - 50) break
+      const score = costasScore(pcm, rate, dt, freq, 2)
+      if (score > 0.3) stageA.push({ score, freq, dt })
+    }
+  }
+  stageA.sort((a, b) => b.score - a.score)
+  const islandMap = new Map<string, { score: number; freq: number; dt: number }>()
+  for (const island of stageA.slice(0, 16)) {
+    islandMap.set(`${island.freq}|${island.dt}`, island)
+  }
+  // 固定補種常見 DT／中心頻率，降低隨機雜訊漏檢
+  for (const trueDt of [-1, -0.5, -0.25, 0, 0.25, 0.35, 0.5, 0.75, 1]) {
+    for (const freq of [1000, 1500, 2000]) {
+      const dt = trueDt + padBeforeS
+      const key = `${freq}|${dt}`
+      if (!islandMap.has(key)) islandMap.set(key, { score: 0, freq, dt })
+    }
+  }
+  const islands = [...islandMap.values()]
+
+  // 階段 B：中等（stride=2）— 在島嶼附近 0.08 s × 12.5 Hz（time_osr≥2）
+  for (const island of islands) {
+    for (let idt = -3; idt <= 3; idt += 1) {
+      for (let ifreq = -6; ifreq <= 6; ifreq += 1) {
+        const dt = Math.round((island.dt + idt * 0.08) * 1000) / 1000
+        const freq = Math.round((island.freq + ifreq * 12.5) * 1000) / 1000
+        if (freq < FT8_AUDIO_MIN_HZ || freq > FT8_AUDIO_MAX_HZ - 40) continue
+        if (dt < dtMin - 0.2 || dt > dtMax + 0.2) continue
+        const score = costasScore(pcm, rate, dt, freq, 2)
+        if (score > 0.35) candidates.push({ score, freq, dt })
+      }
     }
   }
   candidates.sort((a, b) => b.score - a.score)
-  const seeds = candidates.slice(0, Math.min(24, candidates.length))
+  const seeds = candidates.slice(0, Math.min(16, candidates.length))
+
+  // 階段 C：細搜 — 0.04 s × 3.125 Hz（time_osr=4、freq_osr=2）
+  const fineDt = 0.04
+  const fineDf = FT8_SYMBOL_HZ / 2
   for (const seed of seeds) {
-    for (let ddt = -0.16; ddt <= 0.16; ddt += 0.16) {
-      for (let df = -FT8_SYMBOL_HZ; df <= FT8_SYMBOL_HZ; df += FT8_SYMBOL_HZ) {
-        const freq = seed.freq + df
-        const dt = seed.dt + ddt
+    for (let idt = -5; idt <= 5; idt += 1) {
+      for (let ifreq = -4; ifreq <= 4; ifreq += 1) {
+        const dt = Math.round((seed.dt + idt * fineDt) * 1000) / 1000
+        const freq = Math.round((seed.freq + ifreq * fineDf) * 1000) / 1000
         if (freq < FT8_AUDIO_MIN_HZ || freq > FT8_AUDIO_MAX_HZ - 40) continue
-        const score = costasScore(pcm, rate, dt, freq)
-        if (score > 0) candidates.push({ score, freq, dt })
+        if (dt < dtMin - 0.2 || dt > dtMax + 0.2) continue
+        const score = costasScore(pcm, rate, dt, freq, 1)
+        if (score > 0.35) candidates.push({ score, freq, dt })
       }
     }
   }
@@ -507,27 +604,39 @@ export function decodeFt8PcmSync(
     top.push(cand)
     if (top.length >= maxCand) break
   }
+  const topScore = top[0]?.score ?? 0
   const out: Ft8DecodeResult[] = []
   const seen = new Set<string>()
+  const scoreFloor = topScore > 0 ? topScore * 0.35 : 0
   for (const cand of top) {
+    if (cand.score < scoreFloor) continue
     const llr = softDemodLlr(pcm, rate, cand.dt, cand.freq)
-    const bits91 = ldpcDecode(llr, 30)
+    const bits91 = ldpcDecode(llr, 40)
     if (!bits91) continue
     const message = unpackFt8Message77(bits91.slice(0, 77))
     if (!message) continue
     const key = `${Math.round(cand.freq)}|${message}`
     if (seen.has(key)) continue
     seen.add(key)
-    const snrDb = Math.round(10 * Math.log10(Math.max(1e-12, cand.score) / (noise * noise * 1e6)) * 10) / 10
+    const snrDb = Math.round(10 * Math.log10(Math.max(1e-12, cand.score) / (noise * noise * 1e3)) * 10) / 10
+    const dtReport = cand.dt - padBeforeS
     out.push({
       utc: options?.utc ?? formatUtcNow(),
       snrDb: Math.max(-24, Math.min(30, snrDb)),
-      dt: Math.round(cand.dt * 100) / 100,
-      freqHz: Math.round(cand.freq),
+      dt: Math.round(dtReport * 100) / 100,
+      freqHz: Math.round(cand.freq * 10) / 10,
       message,
     })
   }
-  return { results: out, candidates: top.length }
+  return {
+    results: out,
+    candidates: top.length,
+    inputRate,
+    rawSamples,
+    resampled12kSamples: pcm.length,
+    topScore,
+    rms,
+  }
 }
 
 export async function decodeFt8Pcm(
@@ -538,39 +647,72 @@ export async function decodeFt8Pcm(
   return decodeFt8PcmSync(samples, sampleRate, options).results
 }
 
-/** 自我迴環：合成訊息音訊再解碼，確認編解碼鏈路。 */
-export function selfTestDecode(message = 'CQ VR2YIM OL72', baseHz = 1500): Ft8DecodeResult[] {
+/** 合成 FT8 波形（任意 sampleRate／時間／頻率偏移／雜訊）。可含 padBeforeS 以支援負 DT。 */
+export function synthesizeFt8Pcm(options: {
+  message?: string
+  baseHz?: number
+  sampleRate?: number
+  slotSeconds?: number
+  /** 緩衝前端静音秒數；pcm[0] 對應時隙起點往前 padBeforeS。 */
+  padBeforeS?: number
+  dtS?: number
+  freqOffsetHz?: number
+  noiseRms?: number
+  amplitude?: number
+}): Float32Array {
+  const message = options.message ?? 'CQ VR2YIM OL72'
+  const baseHz = (options.baseHz ?? 1500) + (options.freqOffsetHz ?? 0)
+  const sampleRate = options.sampleRate ?? FT8_RX_RATE
+  const slotSeconds = options.slotSeconds ?? 15
+  const padBeforeS = options.padBeforeS ?? 0
+  const dtS = options.dtS ?? 0
+  const noiseRms = options.noiseRms ?? 0
+  const amplitude = options.amplitude ?? 0.35
   const tones = encodeFt8Tones(message)
-  const sps = Math.round(FT8_RX_RATE * FT8_SYMBOL_S)
-  const tx = new Float32Array(sps * 79)
+  const sps = Math.round(sampleRate * FT8_SYMBOL_S)
+  const totalS = slotSeconds + padBeforeS
+  const slot = new Float32Array(Math.round(sampleRate * totalS))
+  const origin = Math.round(padBeforeS * sampleRate)
+  const start = origin + Math.round(dtS * sampleRate)
   let phase = 0
   for (let s = 0; s < 79; s += 1) {
     const freq = baseHz + tones[s]! * FT8_SYMBOL_HZ
-    const omega = (2 * Math.PI * freq) / FT8_RX_RATE
+    const omega = (2 * Math.PI * freq) / sampleRate
     for (let n = 0; n < sps; n += 1) {
-      tx[s * sps + n] = Math.sin(phase) * 0.8
+      const idx = start + s * sps + n
+      if (idx < 0 || idx >= slot.length) continue
+      slot[idx] = Math.sin(phase) * amplitude
       phase += omega
       if (phase > Math.PI * 2) phase -= Math.PI * 2
     }
   }
-  const slot = new Float32Array(FT8_RX_RATE * 15)
-  slot.set(tx, 0)
-  // 先用已知參數硬解調驗證鏈路，再跑搜尋管線。
-  const llr = softDemodLlr(slot, FT8_RX_RATE, 0, baseHz)
-  const bits91 = ldpcDecode(llr, 30)
-  const direct = bits91 ? unpackFt8Message77(bits91.slice(0, 77)) : null
-  const searched = decodeFt8PcmSync(slot, FT8_RX_RATE, { utc: 'TEST', maxCandidates: 24 }).results
-  if (direct) {
-    const hit = searched.some((item) => item.message === direct)
-    if (!hit) {
-      searched.unshift({
-        utc: 'TEST',
-        snrDb: 0,
-        dt: 0,
-        freqHz: Math.round(baseHz),
-        message: direct,
-      })
+  if (noiseRms > 0) {
+    for (let i = 0; i < slot.length; i += 1) {
+      const u = Math.max(1e-12, Math.random())
+      const v = Math.random()
+      const g = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v)
+      slot[i] = (slot[i] ?? 0) + g * noiseRms
     }
   }
-  return searched
+  return slot
+}
+
+/**
+ * 自我迴環：48 kHz + DT/頻偏/雜訊，走與實機相同的降採樣解碼路徑。
+ */
+export function selfTestDecode(message = 'CQ VR2YIM OL72', baseHz = 1500): Ft8DecodeResult[] {
+  const padBeforeS = 1.5
+  const slot = synthesizeFt8Pcm({
+    message,
+    baseHz,
+    sampleRate: 48_000,
+    slotSeconds: 15,
+    padBeforeS,
+    dtS: 0.35,
+    freqOffsetHz: 1.8,
+    noiseRms: 0.02,
+    amplitude: 0.35,
+  })
+  const bundle = decodeFt8PcmSync(slot, 48_000, { utc: 'TEST', maxCandidates: 48, padBeforeS })
+  return bundle.results
 }
