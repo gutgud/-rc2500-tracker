@@ -18,6 +18,7 @@ import {
   type Ft8Decode,
   type Ft8SlotParity,
 } from '../utils/ft8Engine.ts'
+import { setCivConsoleQuiet } from '../utils/icomCiv.ts'
 import { Ic705ConnectionBar } from './Ic705ConnectionBar.tsx'
 import { buttonClass, buttonDangerClass, buttonOnClass, buttonPrimaryClass, fieldClass } from './ui.ts'
 
@@ -123,6 +124,12 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
   useEffect(() => {
     saveText(GRID_KEY, grid.trim().toUpperCase())
   }, [grid])
+
+  useEffect(() => {
+    // FT8 頁面暫停高頻 CI-V／電平 console，方便觀察 [FT8 AUDIO]／[FT8 RX]。
+    setCivConsoleQuiet(true)
+    return () => setCivConsoleQuiet(false)
+  }, [])
 
   useEffect(() => {
     const tick = () => {
@@ -482,7 +489,7 @@ export function Ft8Panel({ radio }: { radio: Ic705Link }) {
                   {selfTesting ? '測試中…' : '測試解碼（自我迴環）'}
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-radar-dim">雙擊 CQ 可帶入對方呼號準備回覆。純 TS 解碼器已就緒（Web Worker，每 15 秒時隙 13.2s 自動解碼）。</p>
+              <p className="mt-1 text-[11px] text-radar-dim">雙擊 CQ 可帶入對方呼號準備回覆。純 TS 解碼器已就緒（Web Worker；UTC 時隙約 13.2s 觸發，Console 可見 [FT8 AUDIO]／[FT8 RX]）。</p>
               <div className="mt-2 max-h-80 overflow-auto font-mono text-[11px]">
                 <div className="sticky top-0 grid grid-cols-[64px_40px_48px_56px_1fr] gap-1 border-b border-radar-line bg-radar-surface px-1 py-1 text-radar-dim">
                   <span>UTC</span><span>dB</span><span>DT</span><span>Freq</span><span>Message</span>
