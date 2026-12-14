@@ -59,31 +59,77 @@ export function dedupeFt8DecodesByMessage(results: Ft8DecodeResult[]): Ft8Decode
   return [...best.values()].sort((a, b) => a.freqHz - b.freqHz || b.snrDb - a.snrDb)
 }
 
+/** WSJT-X / ft8_lib 字元表。alnum_space 以空白為 0，其後才是數字與字母。 */
+const FT8_ALPHABET_ALNUM_SPACE = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+const FT8_ALPHABET_ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+const FT8_ALPHABET_DIGIT = '0123456789'
+const FT8_ALPHABET_LETTER_SPACE = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+const FT8_ALPHABET_HASH = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/'
+
 function nchar(ch: string, table: 'alnum_space' | 'alnum' | 'digit' | 'letter_space'): number {
-  if (table === 'digit') return ch >= '0' && ch <= '9' ? ch.charCodeAt(0) - 48 : -1
-  if (table === 'letter_space') {
-    if (ch === ' ') return 0
-    if (ch >= 'A' && ch <= 'Z') return ch.charCodeAt(0) - 64
-    return -1
-  }
-  if (table === 'alnum') {
-    if (ch >= '0' && ch <= '9') return ch.charCodeAt(0) - 48
-    if (ch >= 'A' && ch <= 'Z') return ch.charCodeAt(0) - 55
-    return -1
-  }
-  // alnum_space
-  if (ch === ' ') return 36
-  if (ch >= '0' && ch <= '9') return ch.charCodeAt(0) - 48
-  if (ch >= 'A' && ch <= 'Z') return ch.charCodeAt(0) - 55
-  return -1
+  const alphabet =
+    table === 'digit'
+      ? FT8_ALPHABET_DIGIT
+      : table === 'letter_space'
+        ? FT8_ALPHABET_LETTER_SPACE
+        : table === 'alnum'
+          ? FT8_ALPHABET_ALNUM
+          : FT8_ALPHABET_ALNUM_SPACE
+  return alphabet.indexOf(ch)
 }
 
 function charn(index: number, table: 'alnum_space' | 'alnum' | 'digit' | 'letter_space'): string {
-  if (table === 'digit') return String(index)
-  if (table === 'letter_space') return index === 0 ? ' ' : String.fromCharCode(64 + index)
-  if (table === 'alnum') return index < 10 ? String(index) : String.fromCharCode(55 + index)
-  if (index === 36) return ' '
-  return index < 10 ? String(index) : String.fromCharCode(55 + index)
+  const alphabet =
+    table === 'digit'
+      ? FT8_ALPHABET_DIGIT
+      : table === 'letter_space'
+        ? FT8_ALPHABET_LETTER_SPACE
+        : table === 'alnum'
+          ? FT8_ALPHABET_ALNUM
+          : FT8_ALPHABET_ALNUM_SPACE
+  return alphabet[index] ?? ' '
+}
+
+/** 22／12／10-bit 呼號 hash 對照表（h22／h12／h10）。 */
+const hash22Table = new Map<number, string>()
+const hash12Table = new Map<number, string>()
+const hash10Table = new Map<number, string>()
+
+function stripCallBrackets(callsign: string): string {
+  return callsign.replace(/^<|>$/g, '').trim()
+}
+
+function hashCallsign(callsign: string): { n22: number; n12: number; n10: number } | null {
+  const plain = stripCallBrackets(callsign).toUpperCase()
+  let n58 = 0n
+  for (let i = 0; i < 11; i += 1) {
+    const ch = i < plain.length ? plain[i]! : ' '
+    const j = FT8_ALPHABET_HASH.indexOf(ch)
+    if (j < 0) return null
+    n58 = 38n * n58 + BigInt(j)
+  }
+  const product = BigInt.asUintN(64, 47055833459n * n58)
+  const n22 = Number((product >> 42n) & 0x3fffffn)
+  return { n22, n12: n22 >> 10, n10: n22 >> 12 }
+}
+
+function saveCallsignHash(callsign: string): { n22: number; n12: number; n10: number } | null {
+  const plain = stripCallBrackets(callsign).toUpperCase()
+  if (!plain) return null
+  const hashed = hashCallsign(plain)
+  if (!hashed) return null
+  hash22Table.set(hashed.n22, plain)
+  hash12Table.set(hashed.n12, plain)
+  hash10Table.set(hashed.n10, plain)
+  return hashed
+}
+
+function lookupHash22(n22: number): string {
+  return hash22Table.get(n22) ?? '<...>'
+}
+
+function lookupHash12(n12: number): string {
+  return hash12Table.get(n12) ?? '<...>'
 }
 
 /** CRC-14：77-bit payload 右側補 5 個 0 再算（多項式 0x2757）。 */
@@ -187,13 +233,30 @@ export function ldpcDecode(llr: Float64Array, maxIter = 25): boolean[] | null {
   return null
 }
 
+function isDigitChar(ch: string | undefined): boolean {
+  return !!ch && ch >= '0' && ch <= '9'
+}
+
+function isLetterChar(ch: string | undefined): boolean {
+  return !!ch && ch >= 'A' && ch <= 'Z'
+}
+
 function packBasecall(call: string): number {
+  if (call.length <= 2) return -1
   const c6 = [' ', ' ', ' ', ' ', ' ', ' ']
-  if (call.length >= 3 && call[2]! >= '0' && call[2]! <= '9' && call.length <= 6) {
+  if (call.startsWith('3DA0') && call.length > 4 && call.length <= 7) {
+    const mapped = `3D0${call.slice(4)}`
+    for (let i = 0; i < mapped.length && i < 6; i += 1) c6[i] = mapped[i]!
+  } else if (call.startsWith('3X') && isLetterChar(call[2]) && call.length <= 7) {
+    const mapped = `Q${call.slice(2)}`
+    for (let i = 0; i < mapped.length && i < 6; i += 1) c6[i] = mapped[i]!
+  } else if (isDigitChar(call[2]) && call.length <= 6) {
     for (let i = 0; i < call.length; i += 1) c6[i] = call[i]!
-  } else if (call.length >= 2 && call[1]! >= '0' && call[1]! <= '9' && call.length <= 5) {
+  } else if (isDigitChar(call[1]) && call.length <= 5) {
     for (let i = 0; i < call.length; i += 1) c6[i + 1] = call[i]!
-  } else return -1
+  } else {
+    return -1
+  }
   const i0 = nchar(c6[0]!, 'alnum_space')
   const i1 = nchar(c6[1]!, 'alnum')
   const i2 = nchar(c6[2]!, 'digit')
@@ -204,19 +267,51 @@ function packBasecall(call: string): number {
   return ((((i0 * 36 + i1) * 10 + i2) * 27 + i3) * 27 + i4) * 27 + i5
 }
 
-function pack28(callsign: string): { n28: number; ip: number } | null {
-  if (callsign === 'DE') return { n28: 0, ip: 0 }
-  if (callsign === 'QRZ') return { n28: 1, ip: 0 }
-  if (callsign === 'CQ') return { n28: 2, ip: 0 }
+/** CQ nnn 或 CQ a[bcd]；不符則回傳 null。 */
+function parseCqModifier(token: string): number | null {
+  if (!token) return null
+  let nnum = 0
+  let nlet = 0
+  let m = 0
+  for (let i = 0; i < token.length && i < 5; i += 1) {
+    const ch = token[i]!
+    if (isDigitChar(ch)) nnum += 1
+    else if (isLetterChar(ch)) {
+      nlet += 1
+      m = 27 * m + (ch.charCodeAt(0) - 64)
+    } else return null
+  }
+  if (nnum === 3 && nlet === 0 && token.length === 3) return Number(token)
+  if (nnum === 0 && nlet >= 1 && nlet <= 4 && nlet === token.length) return 1000 + m
+  return null
+}
+
+function pack28(callsign: string): { n28: number; ip: number; hashed: boolean } | null {
+  if (callsign === 'DE') return { n28: 0, ip: 0, hashed: false }
+  if (callsign === 'QRZ') return { n28: 1, ip: 0, hashed: false }
+  if (callsign === 'CQ') return { n28: 2, ip: 0, hashed: false }
+  if (callsign.startsWith('CQ ') && callsign.length < 8) {
+    const v = parseCqModifier(callsign.slice(3))
+    if (v === null) return null
+    return { n28: 3 + v, ip: 0, hashed: false }
+  }
   let base = callsign
   let ip = 0
-  if (base.endsWith('/R') || base.endsWith('/P')) {
+  if (base.endsWith('/P') || base.endsWith('/R')) {
     ip = 1
     base = base.slice(0, -2)
   }
   const n = packBasecall(base)
-  if (n < 0) return null
-  return { n28: NTOKENS + MAX22 + n, ip }
+  if (n >= 0) {
+    saveCallsignHash(callsign)
+    return { n28: NTOKENS + MAX22 + n, ip, hashed: false }
+  }
+  if (callsign.length >= 3 && callsign.length <= 11) {
+    const hashed = saveCallsignHash(callsign)
+    if (!hashed) return null
+    return { n28: NTOKENS + hashed.n22, ip: 0, hashed: true }
+  }
+  return null
 }
 
 function packGrid(extra: string): { igrid4: number; ir: number } {
@@ -235,25 +330,61 @@ function packGrid(extra: string): { igrid4: number; ir: number } {
   return { igrid4: MAXGRID4 + 35 + dd, ir }
 }
 
-/** 將標準 Type-1 訊息（CQ / 雙呼號 / Grid／報告）編成 77 bits。 */
-export function packFt8Message77(message: string): boolean[] | null {
+function payloadToBits77(payload: number[]): boolean[] {
+  const bits: boolean[] = []
+  for (let i = 0; i < 77; i += 1) {
+    const byte = payload[Math.floor(i / 8)]! & 0xff
+    const bit = 7 - (i % 8)
+    bits.push(((byte >> bit) & 1) === 1)
+  }
+  return bits
+}
+
+function bitsToPayload(bits77: boolean[]): number[] {
+  const payload = new Array<number>(10).fill(0)
+  for (let i = 0; i < 77; i += 1) {
+    if (!bits77[i]) continue
+    const byte = Math.floor(i / 8)
+    const bit = 7 - (i % 8)
+    payload[byte]! |= 1 << bit
+  }
+  return payload
+}
+
+function parseFt8Fields(message: string): { callTo: string; callDe: string; extra: string } | null {
   const parts = message.trim().toUpperCase().split(/\s+/).filter(Boolean)
   if (parts.length < 2) return null
-  let callTo = parts[0]!
-  let callDe = parts[1]!
-  let extra = parts[2] ?? ''
-  if (callTo === 'CQ' && parts.length >= 3) {
-    callDe = parts[1]!
-    extra = parts[2] ?? ''
+  if (parts[0] === 'CQ') {
+    const second = parts[1]!
+    if (parseCqModifier(second) !== null && parts.length >= 3) {
+      return { callTo: `CQ ${second}`, callDe: parts[2]!, extra: parts[3] ?? '' }
+    }
+    return { callTo: 'CQ', callDe: second, extra: parts[2] ?? '' }
   }
+  let extra = parts[2] ?? ''
+  if (extra === 'R' && parts[3]) extra = `R ${parts[3]}`
+  return { callTo: parts[0]!, callDe: parts[1]!, extra }
+}
+
+function hasCompoundSlash(callsign: string): boolean {
+  const slash = callsign.indexOf('/')
+  if (slash < 2) return false
+  return !callsign.endsWith('/P') && !callsign.endsWith('/R')
+}
+
+function packStandardPayload(callTo: string, callDe: string, extra: string): number[] | null {
   const a = pack28(callTo)
   const b = pack28(callDe)
   if (!a || !b) return null
-  const { igrid4, ir } = packGrid(extra)
-  // 超過 32-bit，不可用 << / >>>，改用整數除法。
+  const icq = callTo === 'CQ' || callTo.startsWith('CQ ')
+  if (icq && hasCompoundSlash(callDe)) return null
+  if ((callTo.endsWith('/P') || callDe.endsWith('/P')) && (callTo.endsWith('/R') || callDe.endsWith('/R'))) return null
+  const { igrid4, ir } = packGrid(extra === 'R' ? '' : extra.startsWith('R ') ? extra.slice(2) : extra)
+  const irBit = extra.startsWith('R ') ? 1 : ir
+  let i3 = 1
+  if (callTo.endsWith('/P') || callDe.endsWith('/P')) i3 = 2
   const n29a = a.n28 * 2 + a.ip
   const n29b = b.n28 * 2 + b.ip
-  const i3 = 1
   const payload = new Array<number>(10).fill(0)
   payload[0] = Math.floor(n29a / 2 ** 21) & 0xff
   payload[1] = Math.floor(n29a / 2 ** 13) & 0xff
@@ -262,16 +393,86 @@ export function packFt8Message77(message: string): boolean[] | null {
   payload[4] = Math.floor(n29b / 2 ** 18) & 0xff
   payload[5] = Math.floor(n29b / 2 ** 10) & 0xff
   payload[6] = Math.floor(n29b / 2 ** 2) & 0xff
-  payload[7] = ((n29b * 64) & 0xff) | ((ir & 1) << 5) | (Math.floor(igrid4 / 2 ** 10) & 0x1f)
+  payload[7] = ((n29b * 64) & 0xff) | ((irBit & 1) << 5) | (Math.floor(igrid4 / 2 ** 10) & 0x1f)
   payload[8] = Math.floor(igrid4 / 4) & 0xff
   payload[9] = ((igrid4 * 64) & 0xff) | ((i3 & 7) << 3)
-  const bits: boolean[] = []
-  for (let i = 0; i < 77; i += 1) {
-    const byte = payload[Math.floor(i / 8)]!
-    const bit = 7 - (i % 8)
-    bits.push(((byte >> bit) & 1) === 1)
+  return payload
+}
+
+function pack58(callsign: string): bigint | null {
+  const plain = stripCallBrackets(callsign)
+  if (!plain) return null
+  let result = 0n
+  let length = 0
+  for (const ch of plain) {
+    if (length >= 11) break
+    const j = FT8_ALPHABET_HASH.indexOf(ch)
+    if (j < 0) return null
+    result = result * 38n + BigInt(j)
+    length += 1
   }
-  return bits
+  if (!saveCallsignHash(plain.slice(0, length))) return null
+  return result
+}
+
+function unpack58(n58: bigint): string | null {
+  const chars = new Array<string>(11)
+  let n = n58
+  for (let i = 10; i >= 0; i -= 1) {
+    chars[i] = FT8_ALPHABET_HASH[Number(n % 38n)] ?? ' '
+    n /= 38n
+  }
+  const call = chars.join('').trim()
+  if (call.length < 3) return null
+  saveCallsignHash(call)
+  return call
+}
+
+function packNonstdPayload(callTo: string, callDe: string, extra: string): number[] | null {
+  const icq = callTo === 'CQ' || callTo.startsWith('CQ ') ? 1 : 0
+  if (!icq && callTo.length < 3) return null
+  if (callDe.length < 3) return null
+  let iflip = 0
+  let n12 = 0
+  let call58 = callDe
+  if (!icq) {
+    iflip = callDe.startsWith('<') && callDe.endsWith('>') ? 1 : 0
+    const call12 = stripCallBrackets(iflip === 0 ? callTo : callDe)
+    call58 = iflip === 0 ? callDe : callTo
+    const hashed = saveCallsignHash(call12)
+    if (!hashed) return null
+    n12 = hashed.n12
+  }
+  const n58 = pack58(call58)
+  if (n58 === null) return null
+  let nrpt = 0
+  if (!icq) {
+    if (extra === 'RRR') nrpt = 1
+    else if (extra === 'RR73') nrpt = 2
+    else if (extra === '73') nrpt = 3
+  }
+  const i3 = 4
+  const payload = new Array<number>(10).fill(0)
+  payload[0] = (n12 >> 4) & 0xff
+  payload[1] = (((n12 << 4) & 0xff) | Number((n58 >> 54n) & 0x0fn)) & 0xff
+  payload[2] = Number((n58 >> 46n) & 0xffn)
+  payload[3] = Number((n58 >> 38n) & 0xffn)
+  payload[4] = Number((n58 >> 30n) & 0xffn)
+  payload[5] = Number((n58 >> 22n) & 0xffn)
+  payload[6] = Number((n58 >> 14n) & 0xffn)
+  payload[7] = Number((n58 >> 6n) & 0xffn)
+  payload[8] = (Number((n58 & 0x3fn) << 2n) | ((iflip & 1) << 1) | ((nrpt >> 1) & 1)) & 0xff
+  payload[9] = (((nrpt & 1) << 7) | ((icq & 1) << 6) | ((i3 & 7) << 3)) & 0xff
+  return payload
+}
+
+/** 將 FT8 訊息編成 77 bits（Type-1／Type-2 標準呼號，或 Type-4 非標準呼號）。 */
+export function packFt8Message77(message: string): boolean[] | null {
+  const fields = parseFt8Fields(message)
+  if (!fields) return null
+  const payload = packStandardPayload(fields.callTo, fields.callDe, fields.extra) ?? packNonstdPayload(fields.callTo, fields.callDe, fields.extra)
+  if (!payload) return null
+  return payloadToBits77(payload)
 }
 
 function unpack28(n28: number, ip: number, i3: number): string | null {
@@ -279,20 +480,44 @@ function unpack28(n28: number, ip: number, i3: number): string | null {
     if (n28 === 0) return 'DE'
     if (n28 === 1) return 'QRZ'
     if (n28 === 2) return 'CQ'
+    if (n28 <= 1002) return `CQ ${String(n28 - 3).padStart(3, '0')}`
+    if (n28 <= 532443) {
+      let n = n28 - 1003
+      const letters = [' ', ' ', ' ', ' ']
+      for (let i = 3; i >= 0; i -= 1) {
+        letters[i] = charn(n % 27, 'letter_space')
+        n = Math.floor(n / 27)
+      }
+      return `CQ ${letters.join('').trim()}`
+    }
     return null
   }
   let n = n28 - NTOKENS
-  if (n < MAX22) return `<${n}>`
+  if (n < MAX22) return lookupHash22(n)
   n -= MAX22
-  const c = ['', '', '', '', '', '']
+  const c = [' ', ' ', ' ', ' ', ' ', ' ']
   c[5] = charn(n % 27, 'letter_space'); n = Math.floor(n / 27)
   c[4] = charn(n % 27, 'letter_space'); n = Math.floor(n / 27)
   c[3] = charn(n % 27, 'letter_space'); n = Math.floor(n / 27)
   c[2] = charn(n % 10, 'digit'); n = Math.floor(n / 10)
   c[1] = charn(n % 36, 'alnum'); n = Math.floor(n / 36)
   c[0] = charn(n % 37, 'alnum_space')
-  let call = c.join('').trim()
-  if (ip) call += i3 === 2 ? '/P' : '/R'
+  const raw = c.join('')
+  let call: string
+  if (raw.startsWith('3D0') && raw[3] !== ' ') {
+    call = `3DA0${raw.slice(3).trim()}`
+  } else if (raw[0] === 'Q' && isLetterChar(raw[1])) {
+    call = `3X${raw.slice(1).trim()}`
+  } else {
+    call = raw.trim()
+  }
+  if (call.length < 3) return null
+  if (ip) {
+    if (i3 === 1) call += '/R'
+    else if (i3 === 2) call += '/P'
+    else return null
+  }
+  saveCallsignHash(call)
   return call
 }
 
@@ -312,17 +537,42 @@ function unpackGrid(igrid4: number, ir: number): string {
   if (irpt === 3) return 'RR73'
   if (irpt === 4) return '73'
   const dd = irpt - 35
-  const text = `${dd >= 0 ? '+' : ''}${String(dd).padStart(2, '0').replace(' ', '0')}`
+  const text = `${dd < 0 ? '-' : '+'}${String(Math.abs(dd)).padStart(2, '0')}`
   return ir ? `R${text}` : text
 }
 
+function unpackNonstdPayload(payload: number[]): string | null {
+  const n12 = (payload[0]! << 4) | (payload[1]! >> 4)
+  let n58 = BigInt(payload[1]! & 0x0f) << 54n
+  n58 |= BigInt(payload[2]!) << 46n
+  n58 |= BigInt(payload[3]!) << 38n
+  n58 |= BigInt(payload[4]!) << 30n
+  n58 |= BigInt(payload[5]!) << 22n
+  n58 |= BigInt(payload[6]!) << 14n
+  n58 |= BigInt(payload[7]!) << 6n
+  n58 |= BigInt(payload[8]! >> 2)
+  const iflip = (payload[8]! >> 1) & 1
+  const nrpt = ((payload[8]! & 1) << 1) | (payload[9]! >> 7)
+  const icq = (payload[9]! >> 6) & 1
+  const decoded = unpack58(n58)
+  if (!decoded) return null
+  const hashed = lookupHash12(n12)
+  const call1 = iflip ? decoded : hashed
+  const call2 = iflip ? hashed : decoded
+  if (icq) return `CQ ${call2}`
+  const extra = nrpt === 1 ? 'RRR' : nrpt === 2 ? 'RR73' : nrpt === 3 ? '73' : ''
+  return extra ? `${call1} ${call2} ${extra}` : `${call1} ${call2}`
+}
+
 export function unpackFt8Message77(bits77: boolean[]): string | null {
-  const payload = new Array<number>(10).fill(0)
-  for (let i = 0; i < 77; i += 1) {
-    if (!bits77[i]) continue
-    const byte = Math.floor(i / 8)
-    const bit = 7 - (i % 8)
-    payload[byte]! |= 1 << bit
+  const payload = bitsToPayload(bits77)
+  const i3 = (payload[9]! >>> 3) & 7
+  // i3 佔 bits 74..76；i3=0 時 n3 佔 bits 71..73。
+  const n3 = ((payload[8]! << 2) & 0x04) | ((payload[9]! >> 6) & 0x03)
+  if (i3 === 4) return unpackNonstdPayload(payload)
+  if (i3 !== 1 && i3 !== 2) {
+    void n3
+    return null
   }
   const n29a = payload[0]! * 2 ** 21 + payload[1]! * 2 ** 13 + payload[2]! * 2 ** 5 + Math.floor(payload[3]! / 8)
   const n29b =
@@ -333,8 +583,6 @@ export function unpackFt8Message77(bits77: boolean[]): string | null {
     Math.floor(payload[7]! / 64)
   const ir = (payload[7]! >>> 5) & 1
   const igrid4 = (payload[7]! & 0x1f) * 2 ** 10 + payload[8]! * 4 + Math.floor(payload[9]! / 64)
-  const i3 = (payload[9]! >>> 3) & 7
-  if (i3 !== 1 && i3 !== 2) return null
   const callTo = unpack28(Math.floor(n29a / 2), n29a & 1, i3)
   const callDe = unpack28(Math.floor(n29b / 2), n29b & 1, i3)
   if (!callTo || !callDe) return null
