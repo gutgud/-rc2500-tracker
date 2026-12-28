@@ -65,19 +65,26 @@ export function slotParityFromUtcHms(utcHms: string): 'even' | 'odd' | null {
   return slotIndex % 2 === 0 ? 'even' : 'odd'
 }
 
+/**
+ * CQ 定向修飾，與 ft8Decoder.parseCqModifier 相同：恰好三位數字，或 1–4 個字母。
+ * DX、JA、POTA、075 都算；含數字的呼號（K1ABC）不算。
+ */
+function isCqModifierToken(token: string): boolean {
+  if (/^\d{3}$/.test(token)) return true
+  return /^[A-Z]{1,4}$/.test(token)
+}
+
 export function parseDxFromCq(message: string): { call: string; grid: string } | null {
   const parts = normalizeFt8Message(message).split(' ')
   if (parts[0] !== 'CQ' || !parts[1]) return null
-  // CQ DX CALL GRID / CQ CALL GRID
-  if (parts[1] === 'DX' && parts[2]) {
-    return {
-      call: parts[2],
-      grid: parts[3] && GRID_RE.test(parts[3]) ? parts[3].slice(0, 4) : '',
-    }
-  }
+  // CQ <modifier> CALL GRID：修飾後面還有字時，呼號是下一個詞，網格再下一個。
+  const directed = Boolean(parts[2] && isCqModifierToken(parts[1]))
+  const call = directed ? parts[2] : parts[1]
+  const gridTok = directed ? parts[3] : parts[2]
+  if (!call) return null
   return {
-    call: parts[1],
-    grid: parts[2] && GRID_RE.test(parts[2]) ? parts[2].slice(0, 4) : '',
+    call,
+    grid: gridTok && GRID_RE.test(gridTok) ? gridTok.slice(0, 4) : '',
   }
 }
 
